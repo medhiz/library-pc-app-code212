@@ -1,0 +1,392 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PC Admin</title>
+  <link rel="stylesheet" href="/assets/floormap.css">
+  <link rel="stylesheet" href="admin.css">
+</head>
+<body>
+  <header class="top">
+    <div class="title">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="lpcMark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6670f5"/><stop offset="1" stop-color="#3a31b0"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#lpcMark)"/><rect x="7" y="8.5" width="18" height="12" rx="2.4" fill="none" stroke="#fff" stroke-width="2.2"/><path d="M12.5 25h7M16 20.5V25" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/><circle cx="25" cy="7.5" r="3.6" fill="#f2a33a"/></svg>
+      <strong>Library PCs</strong>
+      <span class="conn" id="conn" title="Live connection">connecting…</span>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button role="tab" data-tab="floor" aria-selected="true">Floor</button>
+      <button role="tab" data-tab="map">Map</button>
+      <button role="tab" data-tab="stats">Statistics</button>
+      <button role="tab" data-tab="history">Sessions</button>
+      <button role="tab" data-tab="users">Patrons</button>
+      <button role="tab" data-tab="displays">TV screens</button>
+      <button role="tab" data-tab="settings">Settings</button>
+      <button role="tab" data-tab="pcs">PCs<span class="badge" id="pendingBadge" hidden></span></button>
+      <button role="tab" data-tab="audit">Activity</button>
+    </nav>
+    <div class="me"><a href="poster.html" target="_blank">Entrance poster</a><a href="/kiosk" target="_blank">Kiosk</a><a href="/auth/logout">Sign out</a></div>
+  </header>
+
+  <main>
+    <!-- FLOOR -->
+    <section id="tab-floor" class="tab">
+      <div class="banner" id="closedBanner" hidden></div>
+      <div class="alertbox" id="deviceAlerts" role="alert" hidden></div>
+      <div class="kpis" id="kpis"></div>
+      <div class="panel queuepanel" id="queuePanel" hidden>
+        <h2>Waiting line <span class="muted" id="queueCount"></span></h2>
+        <ol class="queue" id="queueList"></ol>
+      </div>
+      <div class="toolbar">
+        <input id="search" type="search" placeholder="Find PC name, zone or patron email" aria-label="Search">
+        <div class="chips" id="filters">
+          <button data-f="all" class="on">All</button>
+          <button data-f="free">Free</button>
+          <button data-f="reserved">Reserved</button>
+          <button data-f="in_use">In use</button>
+          <button data-f="ending">Ending &lt; 10 min</button>
+          <button data-f="offline">Offline</button>
+          <button data-f="disabled">Disabled</button>
+        </div>
+        <div class="viewtoggle" id="viewToggle"><button data-v="grid" class="on">Grid</button><button data-v="map">Map</button></div>
+        <button class="btn secondary" id="selectBtn" aria-pressed="false">Select PCs</button>
+        <button class="btn" id="broadcastBtn">Message all PCs</button>
+      </div>
+      <div class="bulkbar" id="bulkbar" hidden>
+        <strong id="selCount">0 selected</strong>
+        <button class="btn secondary small" data-bulk="select-visible">Select all shown</button>
+        <button class="btn secondary small" data-bulk="clear">Clear</button>
+        <span class="sep"></span>
+        <button class="btn small" data-bulk="message">Message…</button>
+        <span class="sep"></span>
+        <button class="btn secondary small" data-bulk="wake">⏻ Turn on</button>
+        <button class="btn secondary small" data-bulk="shutdown">Shut down</button>
+        <button class="btn secondary small" data-bulk="restart">Restart</button>
+        <span class="sep"></span>
+        <button class="btn secondary small" data-bulk="lock">🔒 Lock</button>
+        <button class="btn secondary small" data-bulk="unlock-guest">Unlock for guests…</button>
+        <button class="btn secondary small" data-bulk="maintenance">Unlock for staff…</button>
+        <button class="btn secondary small" data-bulk="end-maintenance">End maintenance</button>
+        <span class="sep"></span>
+        <button class="btn secondary small" data-bulk="devices-scan">Register peripherals</button>
+        <button class="btn secondary small" data-bulk="disable">Out of service…</button>
+        <button class="btn secondary small" data-bulk="enable">Back in service</button>
+        <button class="btn danger small" data-bulk="revoke-token">Allow re-enrollment…</button>
+      </div>
+      <div class="legend">
+        <span><i class="sw free"></i>Free</span><span><i class="sw reserved"></i>Reserved</span><span><i class="sw in_use"></i>In use</span><span><i class="sw ending"></i>Ending soon</span><span><i class="sw offline"></i>Offline</span><span><i class="sw disabled"></i>Disabled</span><span><i class="sw closed"></i>Closed</span><span><i class="sw maintenance"></i>Maintenance</span>
+      </div>
+      <div class="grid" id="grid" aria-label="Computers"></div>
+      <div class="floormapview" id="floorMap" hidden></div>
+      <div class="empty" id="gridEmpty" hidden>No PCs yet. Set the number of PCs on the <a href="#" data-goto="pcs">PCs</a> tab, draw them on the <a href="#" data-goto="map">Map</a>, or start the client on a PC – it registers itself and waits for your approval.</div>
+    </section>
+
+    <!-- MAP EDITOR -->
+    <section id="tab-map" class="tab" hidden>
+      <div class="me-top">
+        <select id="meLayout" aria-label="Layout"></select>
+        <span class="tag free" id="meActiveTag" hidden>On the TV</span>
+        <button class="btn secondary small" id="meActivate">Show on TV</button>
+        <span class="sep"></span>
+        <button class="btn secondary small" id="meNew">New</button>
+        <button class="btn secondary small" id="meDup">Duplicate</button>
+        <button class="btn secondary small" id="meRename">Rename</button>
+        <button class="btn danger small" id="meDelete">Delete</button>
+        <span class="sep"></span>
+        <button class="btn secondary small" id="meUndo" title="Undo (Ctrl+Z)">↶ Undo</button>
+        <button class="btn secondary small" id="meRedo" title="Redo (Ctrl+Y)">↷ Redo</button>
+        <label class="inline small"><input type="checkbox" id="meSnap" checked> Snap</label>
+        <label class="inline small">Grid <select id="meGrid"><option value="0.1">10 cm</option><option value="0.25">25 cm</option><option value="0.5" selected>50 cm</option><option value="1">1 m</option></select></label>
+        <button class="btn secondary small" id="meZoomOut" title="Zoom out">−</button>
+        <span class="small muted" id="meZoom">100%</span>
+        <button class="btn secondary small" id="meZoomIn" title="Zoom in">+</button>
+        <button class="btn secondary small" id="meFit" title="Fit to screen">Fit</button>
+        <span class="grow"></span>
+        <a class="btn secondary small" href="/tv" target="_blank">Open TV view</a>
+        <button class="btn small" id="meSave" disabled>Save</button>
+      </div>
+      <div class="me-body">
+        <div class="me-tools" id="meTools" role="toolbar" aria-label="Tools">
+          <button data-tool="select" class="on" title="Select & move (V)">⬚<span>Select</span></button>
+          <button data-tool="row" title="Row or column of desks (1 PC, or a left and a right PC per desk)">▦<span>Desks</span></button>
+          <button data-tool="room" title="Room / zone (M)">▭<span>Room</span></button>
+          <button data-tool="wall" title="Wall (W)">╱<span>Wall</span></button>
+          <button data-tool="label" title="Text label (T)">T<span>Label</span></button>
+          <hr>
+          <button data-tool="object" data-kind="entrance">🚪<span>Entrance</span></button>
+          <button data-tool="object" data-kind="exit">🚪<span>Exit</span></button>
+          <button data-tool="object" data-kind="desk">🛎️<span>Desk</span></button>
+          <button data-tool="object" data-kind="printer">🖨️<span>Printer</span></button>
+          <button data-tool="object" data-kind="toilets">🚻<span>Toilets</span></button>
+          <button data-tool="object" data-kind="here">📍<span>You are here</span></button>
+          <button data-tool="object" data-kind="stairs">🪜<span>Stairs</span></button>
+          <button data-tool="object" data-kind="lift">🛗<span>Lift</span></button>
+          <button data-tool="object" data-kind="info">ℹ️<span>Info</span></button>
+        </div>
+        <div class="me-canvas" id="meCanvas" tabindex="0" aria-label="Floor plan editor"></div>
+        <aside class="me-side">
+          <div class="me-panel" id="meProps"></div>
+          <div class="me-panel">
+            <h3>Plan</h3>
+            <div class="me-row">
+              <label>Width (m)<input type="number" id="meW" min="2" max="1000" step="0.5"></label>
+              <label>Height (m)<input type="number" id="meH" min="2" max="1000" step="0.5"></label>
+            </div>
+            <label class="me-file btn secondary small">Background image…<input type="file" id="meBgFile" accept="image/png,image/jpeg,image/webp,image/gif" hidden></label>
+            <div id="meBgProps"></div>
+          </div>
+          <div class="me-panel">
+            <h3>PCs not on this map <span class="muted" id="meUnplacedCount"></span></h3>
+            <input type="search" id="meUnplacedQ" placeholder="Filter by name or zone">
+            <div class="me-unplaced" id="meUnplaced"></div>
+            <button class="btn secondary small" id="mePlaceAll">Place all in a grid</button>
+            <p class="muted small">Drag a PC onto the map, or click it and then click on the map.</p>
+          </div>
+          <div class="me-panel me-help">
+            <h3>Shortcuts</h3>
+            <p class="small muted">Drag to move · Shift+click or drag a box to select several · Double-click a PC to select its row · R rotate 90° (Shift+R 15°) · Arrows nudge · Ctrl+C / Ctrl+V copy · Ctrl+D duplicate · Delete · Ctrl+Z / Ctrl+Y · Ctrl+S save · Wheel zoom · Space+drag or middle-drag to pan</p>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- STATISTICS -->
+    <section id="tab-stats" class="tab" hidden>
+      <div class="toolbar">
+        <div class="chips" id="rangeChips">
+          <button data-days="7">7 days</button>
+          <button data-days="30" class="on">30 days</button>
+          <button data-days="90">90 days</button>
+          <button data-days="365">1 year</button>
+        </div>
+        <label class="inline">From <input type="date" id="sfrom"></label>
+        <label class="inline">To <input type="date" id="sto"></label>
+        <button class="btn secondary" id="sgo">Show</button>
+        <details class="exportmenu">
+          <summary class="btn">Export CSV</summary>
+          <div class="menu" id="exportMenu">
+            <a data-report="daily">Daily usage</a>
+            <a data-report="hourly">Busiest times (weekday × hour)</a>
+            <a data-report="pcs">Use per PC</a>
+            <a data-report="sessions">All sessions</a>
+            <a data-report="users">Patrons</a>
+            <a data-report="audit">Activity log</a>
+          </div>
+        </details>
+      </div>
+      <p class="muted" id="statsRange"></p>
+      <div class="kpis" id="statKpis"></div>
+      <div class="charts">
+        <figure class="chart-card wide" data-chart="daily"><figcaption><span>Sessions per day</span><button class="linkbtn" data-table>Table</button></figcaption><div class="chart"></div></figure>
+        <figure class="chart-card wide" data-chart="avglen"><figcaption><span>Average session length per day <small class="muted">(minutes)</small></span><button class="linkbtn" data-table>Table</button></figcaption><div class="chart"></div></figure>
+        <figure class="chart-card" data-chart="hours"><figcaption><span>Sessions started by hour of day</span><button class="linkbtn" data-table>Table</button></figcaption><div class="chart"></div></figure>
+        <figure class="chart-card" data-chart="heat"><figcaption><span>Busiest times <small class="muted">(average PCs in use)</small></span><button class="linkbtn" data-table>Table</button></figcaption><div class="chart"></div></figure>
+        <figure class="chart-card wide" data-chart="pcs"><figcaption><span>Use per PC <small class="muted">(% of opening hours in use)</small></span><button class="linkbtn" data-table>Table</button></figcaption><div class="chart"></div></figure>
+      </div>
+    </section>
+
+    <!-- HISTORY -->
+    <section id="tab-history" class="tab" hidden>
+      <div class="toolbar">
+        <input id="hq" type="search" placeholder="Email or PC id">
+        <label class="inline">From <input type="date" id="hfrom"></label>
+        <label class="inline">To <input type="date" id="hto"></label>
+        <button class="btn secondary" id="hgo">Search</button>
+        <a class="btn secondary" id="hcsv" href="/api/admin/export/sessions.csv">Export CSV</a>
+      </div>
+      <div class="tablewrap"><table id="htable"><thead><tr><th>PC</th><th>Patron</th><th>Started</th><th>Ended</th><th>Minutes</th><th>Ended by</th></tr></thead><tbody></tbody></table></div>
+    </section>
+
+    <!-- USERS -->
+    <section id="tab-users" class="tab" hidden>
+      <div class="toolbar"><input id="uq" type="search" placeholder="Search patrons"><button class="btn secondary" id="ugo">Search</button><a class="btn secondary" href="/api/admin/export/users.csv">Export CSV</a></div>
+      <p class="muted">Click a patron to see their history and set their own daily limits.</p>
+      <div class="tablewrap"><table id="utable"><thead><tr><th>Patron</th><th>Sessions</th><th>Today</th><th>No-shows</th><th>Limits</th><th>Last sign-in</th><th></th></tr></thead><tbody></tbody></table></div>
+    </section>
+
+    <!-- TV SCREENS -->
+    <section id="tab-displays" class="tab" hidden>
+      <div class="panel">
+        <h2>Screens</h2>
+        <p class="muted">Open a screen's address full-screen on a smart TV, mini-PC or Chromecast browser. <code>/display</code> shows the whole library; add a screen to show only some zones or floors, or a different map layout. Screens update instantly and reconnect by themselves.</p>
+        <div class="tablewrap"><table id="scrtable"><thead><tr><th>Name</th><th>Address</th><th>Shows</th><th>Map</th><th>Extras</th><th></th></tr></thead><tbody></tbody></table></div>
+        <button class="btn" id="scrAdd" type="button" style="margin-top:12px">Add screen</button>
+      </div>
+      <form id="dispForm" class="panel form">
+        <h2>Look and content (all screens)</h2>
+        <div class="row">
+          <label>Title<input name="title" maxlength="60"></label>
+          <label>Accent colour<input name="accent" type="color"></label>
+          <label>Theme<select name="theme"><option value="dark">Dark</option><option value="light">Light</option></select></label>
+        </div>
+        <div class="row">
+          <label>Logo<span class="logo-row"><img id="dispLogo" alt="" hidden><input type="file" id="dispLogoFile" accept="image/png,image/jpeg,image/webp,image/gif"><button type="button" class="btn secondary small" id="dispLogoClear">Remove</button></span></label>
+        </div>
+        <fieldset class="checks"><legend>Languages (several = the screen rotates between them)</legend>
+          <label class="check"><input type="checkbox" name="lang" value="en"> English</label>
+          <label class="check"><input type="checkbox" name="lang" value="fr"> Français</label>
+          <label class="check"><input type="checkbox" name="lang" value="ar"> العربية</label>
+        </fieldset>
+        <div class="row">
+          <label>Switch language every (seconds)<input type="number" name="rotateSeconds" min="5" max="300"></label>
+          <label>When a PC is assigned, show<select name="announce">
+            <option value="name">First name → PC (e.g. "Youssef → B-07")</option>
+            <option value="ticket">Ticket number → PC (e.g. "#042 → B-07")</option>
+            <option value="off">Nothing (the PC only turns yellow)</option></select></label>
+        </div>
+        <label>Opening hours text (empty = use the opening hours from Settings)<input name="hoursText" maxlength="200" placeholder="e.g. Mon–Fri 9:00–20:00 · Sat 10:00–17:00"></label>
+        <label>Scrolling messages at the bottom (one per line)<textarea name="messages" rows="4" placeholder="Printing is available at the front desk&#10;Please keep food away from the computers"></textarea></label>
+        <label>Message speed (pixels per second)<input type="number" name="tickerSpeed" min="20" max="300"></label>
+        <button class="btn">Save</button>
+        <span class="saved" id="dispSaved" hidden>Saved ✓</span>
+      </form>
+    </section>
+
+    <!-- SETTINGS -->
+    <section id="tab-settings" class="tab" hidden>
+      <form id="settingsForm" class="panel form">
+        <h2>Session rules</h2>
+        <p class="muted">Each Google account can have only one reservation or session at a time.</p>
+        <div class="row">
+          <label>Maximum session length (minutes)<input type="number" name="sessionMinutes" min="5" max="600" required></label>
+          <label>Time to reach the PC before the reservation is cancelled (minutes)<input type="number" name="arrivalMinutes" min="1" max="120" required></label>
+        </div>
+        <div class="row">
+          <label>Maximum sessions per patron per day (0 = unlimited)<input type="number" name="dailyMaxSessions" min="0" max="100" required></label>
+          <label>Maximum minutes per patron per day (0 = unlimited)<input type="number" name="dailyLimitMinutes" min="0" max="1440" required></label>
+        </div>
+        <label>Warnings before the end (minutes, comma-separated)<input name="warnMinutes" pattern="[0-9, ]+" required></label>
+        <label class="check"><input type="checkbox" name="walkupEnabled"> Allow walk-up: scanning a free PC's lock-screen QR books and unlocks that PC (not while people are waiting)</label>
+
+        <h2>Extensions</h2>
+        <label class="check"><input type="checkbox" name="extensionEnabled"> Patrons may extend their session when nobody is waiting</label>
+        <div class="row">
+          <label>Minutes added per extension<input type="number" name="extensionMinutes" min="5" max="240"></label>
+          <label>Extensions per session<input type="number" name="maxExtensions" min="0" max="10"></label>
+          <label>Offered in the last … minutes<input type="number" name="extendWindowMinutes" min="1" max="600"></label>
+        </div>
+
+        <h2>Waiting line</h2>
+        <label class="check"><input type="checkbox" name="queueEnabled"> When all PCs are busy, patrons join a waiting line and get a phone notification when a PC is ready</label>
+
+        <h2>Opening hours</h2>
+        <p class="muted">At closing time every session ends, every PC locks and shows "closed", and the waiting line is cleared. Sessions are shortened so they end by closing time.</p>
+        <div class="row">
+          <label>PCs open at<input type="time" name="openingTime"></label>
+          <label>PCs lock at (closing)<input type="time" name="closingTime"></label>
+        </div>
+        <label>Refuse bookings with less than this left before closing (minutes)<input type="number" name="minSessionMinutes" min="1" max="120"></label>
+        <h2>Privacy</h2>
+        <p class="muted">Patrons' accounts hold only their email and name. Session history, the activity log and accounts not used for this long are deleted automatically.</p>
+        <label>Keep history for (days, 0 = forever)<input type="number" name="historyDays" min="0" max="3650"></label>
+        <label>Live screen view and remote control from the dashboard<select name="remoteView">
+          <option value="ask">Ask the patron first during a session (recommended)</option>
+          <option value="notify">Don't ask, but always show a red "staff can see this screen" bar</option>
+          <option value="off">Off</option></select></label>
+        <p class="muted small">Screens are never recorded. Free, locked and maintenance PCs can always be viewed (if not off). Every view is written to the Activity log.</p>
+        <label class="check"><input type="checkbox" name="manageAdminPassword"> Manage the PCs' admin password: each PC gets its own strong random password, shown here to admins (each look is logged). If someone changes it on the PC, you are alerted with who did it and the PC sets a new one.</label>
+        <label>Admin account name on the PCs (empty = the only enabled admin account)<input name="adminAccount" maxlength="20" placeholder="e.g. LibraryAdmin"></label>
+        <p class="muted small">The guest account never has a password. Any password put on it is removed within a minute, and any new account, password change or new administrator is reported with who did it (PC dialog → Accounts, and the Activity log).</p>
+        <label class="check"><input type="checkbox" name="activityTracking"> Record the names of the apps used and websites visited during each session (names only – no full addresses, page titles or typing)</label>
+        <label>Keep app and website names for (days)<input type="number" name="activityDays" min="1" max="365"></label>
+        <p class="muted small">When this is on, the lock screen and the privacy notice tell patrons. Only admins can see it (PC or patron history → a session's "Apps &amp; sites"), and every look is written to the Activity log. Check your data-protection rules before turning it on.</p>
+        <h2>Install page</h2>
+        <label class="check"><input type="checkbox" name="installPage"> Public page <a href="/install" target="_blank">/install</a> where staff download the PC app (it only works on PCs that staff approve or that have an enrollment code)</label>
+        <h2>Lock screen</h2>
+        <label>Message on the lock screen<input name="lockMessage" maxlength="200"></label>
+        <button class="btn">Save settings</button>
+        <span class="saved" id="savedMsg" hidden>Saved ✓</span>
+      </form>
+    </section>
+
+    <!-- PCS -->
+    <section id="tab-pcs" class="tab" hidden>
+      <div class="panel" id="reqPanel">
+        <h2>New PCs waiting for approval <span class="badge" id="reqCount" hidden></span></h2>
+        <p class="muted">Install the app on a new PC from the public page <a href="/install" target="_blank">/install</a> (download and ready-made install command). A PC whose client starts without an enrollment code shows a QR code on its screen and registers itself here: scan the QR with your phone (or click "Place on map") and tap where it stands on the map. Approve it to give it a name and a zone; it receives its own device token within a minute. Then place it on the map (Map tab).</p>
+        <div class="reqlist" id="reqList"></div>
+      </div>
+      <div class="panel form">
+        <h2>Number of PCs</h2>
+        <p class="muted">How many PCs the library has. Raising the number adds PCs (named with the pattern below); lowering it removes the highest-numbered PCs that are not enrolled and not in use. You can also add, rename and remove PCs one by one.</p>
+        <div class="row">
+          <label>Total PCs<input type="number" id="pcCount" min="0" max="5000"></label>
+          <label>Name prefix for new PCs<input id="pcCountPrefix" value="PC-"></label>
+          <label>Zone for new PCs<input id="pcCountZone" placeholder="e.g. Ground floor"></label>
+        </div>
+        <button class="btn" id="pcCountApply" type="button">Apply</button>
+        <span class="saved" id="pcCountMsg" hidden></span>
+      </div>
+      <form id="addForm" class="panel form">
+        <h2>Add PCs</h2>
+        <p class="muted">Creates PCs named prefix + number, e.g. <b>A-01 … A-12</b> or <b>Kids-1 … Kids-6</b>. (The Row tool on the Map tab does the same and places them.)</p>
+        <div class="row">
+          <label>How many<input type="number" name="count" value="10" min="1" max="1000" required></label>
+          <label>Name prefix<input name="prefix" value="A-"></label>
+          <label>First number<input type="number" name="start" value="1" min="0"></label>
+          <label>Digits<input type="number" name="pad" value="2" min="0" max="5"></label>
+          <label>Zone / room<input name="zone" placeholder="e.g. Silent room"></label>
+        </div>
+        <label class="check"><input type="checkbox" name="pairs"> Each desk has a left and a right PC ("How many" = desks; creates B-01-L, B-01-R, B-02-L, B-02-R …)</label>
+        <button class="btn">Add PCs</button>
+        <span class="saved" id="addMsg" hidden></span>
+      </form>
+      <div class="panel form">
+        <h2>Enroll PCs in bulk</h2>
+        <p class="muted">For mass rollouts: an enrollment code lets PCs get their device token without waiting for approval (MSI property <code>ENROLLMENTCODE</code> or Group Policy). Codes expire and can be revoked. Tokens are stored only as hashes and can be revoked per PC.</p>
+        <div class="row">
+          <label>Valid for (hours)<input type="number" id="ecHours" value="24" min="1" max="336"></label>
+          <label>Max PCs<input type="number" id="ecUses" value="250" min="1" max="5000"></label>
+        </div>
+        <button class="btn" id="ecCreate" type="button">Create enrollment code</button>
+        <div class="tablewrap" style="margin-top:12px"><table id="ectable"><thead><tr><th>Created</th><th>By</th><th>Expires</th><th>Used</th><th></th></tr></thead><tbody></tbody></table></div>
+      </div>
+      <p class="muted">Click a name or zone in the table to change it.</p>
+      <div class="tablewrap"><table id="ptable"><thead><tr><th>#</th><th>Name</th><th>Zone / room</th><th>Status</th><th>Device token</th><th>Computer</th><th>Client</th><th>Last seen</th><th></th></tr></thead><tbody></tbody></table></div>
+    </section>
+
+    <!-- AUDIT -->
+    <section id="tab-audit" class="tab" hidden>
+      <div class="toolbar"><a class="btn secondary" href="/api/admin/export/audit.csv">Export CSV</a></div>
+      <div class="tablewrap"><table id="atable"><thead><tr><th>Time</th><th>Who</th><th>Action</th><th>Detail</th></tr></thead><tbody></tbody></table></div>
+    </section>
+  </main>
+
+  <!-- PC drawer -->
+  <aside class="drawer" id="drawer" hidden role="dialog" aria-modal="true" aria-labelledby="dTitle">
+    <div class="drawer-head"><h2 id="dTitle"></h2><button class="icon" id="dClose" aria-label="Close">✕</button></div>
+    <div id="dBody"></div>
+  </aside>
+  <div class="drawer-backdrop" id="drawerBackdrop"></div>
+
+  <dialog id="dialog"><form method="dialog" id="dialogForm"><h3 id="dlgTitle"></h3><div id="dlgBody"></div><div class="dlg-actions"><button value="cancel" class="btn secondary">Cancel</button><button value="ok" class="btn" id="dlgOk">OK</button></div></form></dialog>
+  <!-- Live screen viewer -->
+  <section class="rv" id="rv" hidden aria-label="Live screen">
+    <header class="rv-head">
+      <h2 id="rvTitle">Live screen</h2>
+      <span class="rv-pill" id="rvPill">Connecting…</span>
+      <span class="muted small" id="rvFps"></span>
+      <span class="rv-tools">
+        <button class="btn secondary small" id="rvControl" type="button" disabled>🖱 Take control</button>
+        <button class="btn secondary small" id="rvFull" type="button">⛶ Full screen</button>
+        <button class="btn danger small" id="rvClose" type="button">Close</button>
+      </span>
+    </header>
+    <div class="rv-body" id="rvBody" tabindex="0">
+      <img id="rvImg" alt="Screen of the PC" draggable="false" hidden>
+      <div class="rv-msg" id="rvMsg">Connecting…</div>
+    </div>
+    <p class="rv-foot muted small" id="rvFoot">The PC shows a red bar while you are connected. Nothing is recorded. Every view is written to the Activity log.</p>
+  </section>
+
+  <div class="toast" id="toast" role="status" hidden></div>
+  <div class="charttip" id="chartTip" role="tooltip" hidden></div>
+
+  <script src="/assets/floormap.js"></script>
+  <script src="admin.js"></script>
+  <script src="map-editor.js"></script>
+  <script src="displays.js"></script>
+  <script src="remote-viewer.js"></script>
+</body>
+</html>

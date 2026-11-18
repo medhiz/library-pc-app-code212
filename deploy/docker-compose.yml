@@ -1,0 +1,54 @@
+# Production stack: PostgreSQL + Library PC server + Caddy (automatic HTTPS certificates).
+#   1. Point DNS for your domain (e.g. pc.mylibrary.org) at this host; open ports 80 and 443.
+#   2. cp ../server/.env.example .env   and fill in GOOGLE_*, ADMIN_EMAILS, SESSION_SECRET, PUBLIC_URL.
+#      Set POSTGRES_PASSWORD below (or in .env) and DATABASE_URL=postgres://library:<same>@db:5432/library
+#   3. DOMAIN=pc.mylibrary.org docker compose up -d
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: library
+      POSTGRES_USER: library
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U library -d library"]
+      interval: 5s
+      retries: 10
+
+  server:
+    build: ../server
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      TRUST_PROXY: "1"
+      PORT: "8080"
+      DOWNLOADS_DIR: /app/downloads   # put LibraryPC-<version>.msi in ../release for the public /install page
+    volumes:
+      - ../release:/app/downloads:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    expose:
+      - "8080"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN}
+    command: caddy reverse-proxy --from ${DOMAIN} --to server:8080
+    volumes:
+      - caddydata:/data
+    depends_on:
+      - server
+
+volumes:
+  pgdata:
+  caddydata:

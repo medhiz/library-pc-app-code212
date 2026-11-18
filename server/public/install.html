@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#3b44c4">
+  <title>Install Library PC</title>
+  <link rel="icon" href="/assets/icon.svg">
+  <link rel="stylesheet" href="/assets/app.css">
+  <style>
+    .card { max-width: 680px; }
+    .badge-staff { display: inline-block; font-size: .75rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--accent); background: var(--accent-soft); padding: 4px 10px; border-radius: 99px; margin-bottom: 10px; }
+    .lead { color: var(--muted); font-size: 1.02rem; }
+    .download { display: grid; grid-template-columns: auto 1fr; gap: 16px; align-items: center; background: var(--surface-2); border: 1px solid var(--line); border-radius: 18px; padding: 18px; margin: 20px 0 6px; }
+    .download .win { width: 52px; height: 52px; border-radius: 14px; display: grid; place-items: center; background: var(--accent-soft); }
+    .download .win svg { width: 28px; height: 28px; }
+    .download .meta { color: var(--muted); font-size: .88rem; }
+    .download .btn { grid-column: 1 / -1; }
+    h2 { font: 700 1.15rem/1.3 var(--font-display); margin: 28px 0 10px; }
+    .steps li { padding-top: 6px; padding-bottom: 10px; }
+    .steps li b { display: block; }
+    .steps li span { color: var(--muted); font-size: .95rem; }
+    .cmd { position: relative; margin: 8px 0 4px; }
+    .cmd pre { margin: 0; padding: 14px 92px 14px 14px; background: #10152b; color: #e7e9f2; border-radius: 12px; font: 13px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
+    .cmd button { position: absolute; top: 8px; right: 8px; width: auto; min-height: 0; padding: 7px 12px; font-size: .82rem; border-radius: 9px; }
+    .hash { font: 12px/1.5 ui-monospace, Consolas, monospace; word-break: break-all; color: var(--muted); }
+    .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+    .tile { background: var(--surface-2); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; font-size: .92rem; }
+    .tile b { display: block; margin-bottom: 2px; }
+    .warnbox { background: var(--warn-bg); color: var(--ink); border: 1px solid color-mix(in oklab, var(--warn) 30%, transparent); border-radius: 12px; padding: 10px 14px; font-size: .92rem; margin-top: 10px; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="lpcMark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6670f5"/><stop offset="1" stop-color="#3a31b0"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#lpcMark)"/><rect x="7" y="8.5" width="18" height="12" rx="2.4" fill="none" stroke="#fff" stroke-width="2.2"/><path d="M12.5 25h7M16 20.5V25" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/><circle cx="25" cy="7.5" r="3.6" fill="#f2a33a"/></svg>
+      Library Computers
+    </div>
+    <span class="badge-staff">For library staff</span>
+    <h1>Install Library PC on a library computer</h1>
+    <p class="lead">The app locks the computer between sessions, shows the QR code and timer, and cleans up after each patron. A computer you install it on appears in the admin dashboard and waits until staff approve it, so installing it alone gives no access.</p>
+
+    <div class="download" id="dl">
+      <div class="win"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#3b44c4" d="M3 5.1 10.4 4v7.1H3zm8.4-1.2L21 2.5v8.6h-9.6zM3 12.9h7.4V20L3 18.9zm8.4 0H21v8.6l-9.6-1.4z"/></svg></div>
+      <div><b id="dlTitle">Library PC for Windows</b><div class="meta" id="dlMeta">Looking for the installer…</div></div>
+      <a class="btn" id="dlBtn" href="#" hidden>Download installer</a>
+    </div>
+    <p class="hash" id="hash" hidden></p>
+
+    <h2>Install on one computer</h2>
+    <ol class="steps">
+      <li><b>Download the installer on the library computer.</b><span>Use an administrator account, not the patron account.</span></li>
+      <li><b>Run this command as administrator</b><span>Start → type <i>cmd</i> → right-click → Run as administrator, then paste. It already contains this server's address.</span>
+        <div class="cmd"><pre id="cmdOne">…</pre><button class="btn secondary" data-copy="cmdOne">Copy</button></div>
+        <span>Use the command rather than double-clicking: the installer doesn't ask for anything, and the computer needs this server's address (<b id="srv1">…</b>). Double-clicking only works where Group Policy already sets the address.</span></li>
+      <li><b>Approve the computer in the dashboard.</b><span>Admin dashboard → <b>PCs</b> → <i>New PCs waiting for approval</i>: give it a name (e.g. A-07) and a zone. It receives its own key within a minute.</span></li>
+      <li><b>Restart the computer.</b><span>It signs in to the patron account by itself and shows the lock screen with its QR code. It registers its keyboard, mouse and screen as the library's.</span></li>
+    </ol>
+
+    <h2>Install on many computers</h2>
+    <p class="muted">Create an <b>enrollment code</b> in the dashboard (PCs → Enroll PCs in bulk). PCs that have it are approved automatically, so you don't need to click each one. Then deploy with Group Policy, PDQ, Intune or a script:</p>
+    <div class="cmd"><pre id="cmdMany">…</pre><button class="btn secondary" data-copy="cmdMany">Copy</button></div>
+    <p class="muted small">Replace <code>XXXX-XXXX-XXXX</code> with your code. Never post a real code on a public page. Name the computers with their number at the end (LIB-PC-001, LIB-PC-002 …) and each PC knows its own number. The setup guide in the source package covers Group Policy, the staff password and Wake-on-LAN.</p>
+
+    <h2>Requirements</h2>
+    <div class="grid2">
+      <div class="tile"><b>Windows 10 or 11, 64-bit</b>Pro, Education or Enterprise recommended (for Group Policy).</div>
+      <div class="tile"><b>Administrator rights</b>to install. Patrons use a standard account the app creates.</div>
+      <div class="tile"><b>Network</b>The computer must reach <span id="srv2">this server</span> over HTTPS.</div>
+      <div class="tile"><b>Turning PCs on remotely</b>Enable Wake-on-LAN in the BIOS and use a network cable.</div>
+    </div>
+    <div class="warnbox" id="httpWarn" hidden>This server runs without HTTPS (test setup). The PC app only connects to <b>https://</b> addresses in production.</div>
+
+    <p class="muted small center" style="margin-top:24px"><a href="/">Library Computers</a> · <a href="/admin/">Admin dashboard</a> · <a href="/privacy">Privacy</a></p>
+  </main>
+  <script>
+  (function () {
+    const $ = (id) => document.getElementById(id);
+    const mb = (n) => `${(n / 1048576).toFixed(0)} MB`;
+    fetch('/api/public/installer').then((r) => r.json()).then((d) => {
+      const server = d.serverUrl || location.origin;
+      const file = d.file || 'LibraryPC.msi';
+      $('srv1').textContent = server; $('srv2').textContent = server;
+      $('cmdOne').textContent = `msiexec /i "%USERPROFILE%\\Downloads\\${file}" /qn SERVERURL=${server}`;
+      $('cmdMany').textContent = `msiexec /i "\\\\fileserver\\deploy\\${file}" /qn SERVERURL=${server} ENROLLMENTCODE=XXXX-XXXX-XXXX`;
+      $('httpWarn').hidden = !/^http:/.test(server);
+      if (!d.available) {
+        $('dlMeta').textContent = 'The installer has not been put on this server yet. Ask your administrator to copy LibraryPC-<version>.msi into the downloads folder.';
+        return;
+      }
+      $('dlTitle').textContent = `Library PC ${d.version} for Windows`;
+      $('dlMeta').textContent = `Windows installer (MSI) · ${mb(d.size)} · ${new Date(d.updatedAt).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' })}`;
+      $('dlBtn').href = d.url; $('dlBtn').textContent = `Download ${d.file}`; $('dlBtn').hidden = false;
+      $('hash').textContent = `SHA-256: ${d.sha256}`; $('hash').hidden = false;
+    }).catch(() => { $('dlMeta').textContent = 'Could not reach the server.'; });
+    document.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-copy]'); if (!b) return;
+      navigator.clipboard.writeText($(b.dataset.copy).textContent).then(() => { b.textContent = 'Copied ✓'; setTimeout(() => { b.textContent = 'Copy'; }, 1800); }).catch(() => {});
+    });
+  })();
+  </script>
+</body>
+</html>

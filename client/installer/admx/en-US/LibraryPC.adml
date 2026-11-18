@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<policyDefinitionResources xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                           revision="1.0" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <displayName>Library PC</displayName>
+  <description>Settings for the Library PC session management client.</description>
+  <resources>
+    <stringTable>
+      <string id="SUPPORTED_LibraryPC1">Library PC client 1.0 or later</string>
+      <string id="Cat_LibraryPC">Library PC</string>
+      <string id="Cat_Patron">Patron account</string>
+
+      <string id="ServerUrl">Server address</string>
+      <string id="ServerUrl_Help">The HTTPS address of the Library PC server, for example https://pc.mylibrary.org.
+
+Only https:// addresses are accepted. Required.</string>
+
+      <string id="EnrollmentCode">Enrollment code</string>
+      <string id="EnrollmentCode_Help">Optional. An enrollment code from the admin dashboard (PCs tab, Enroll PCs in bulk). A PC without a device token uses it once to enroll itself and receive its own device token, without waiting for approval.
+
+Not configured: each new PC registers itself and waits until staff approve it in the dashboard (PCs tab, New PCs waiting for approval), where they also give it a name and zone.
+
+The PC number is taken from the computer name (LIB-PC-047 becomes PC #47).
+
+Security: this value can be read by users of the PC. Create the code with a short validity and a use limit for the rollout, and revoke it in the dashboard afterwards. An already enrolled PC cannot be taken over with a code.</string>
+
+      <string id="StaffPasswordHash">Staff password (hash)</string>
+      <string id="StaffPasswordHash_Help">Hash of the staff password that unlocks a PC in maintenance mode. Never enter the password itself.
+
+Create the hash on any computer with Node.js:  node client/tools/hash-password.js "your password"
+and paste the result (it starts with pbkdf2-sha256$).</string>
+
+      <string id="CaFile">Private certificate authority file</string>
+      <string id="CaFile_Help">Only needed if the server's HTTPS certificate is issued by your own certificate authority: full path of the PEM file on the PC, for example C:\ProgramData\LibraryPC\ca.pem.</string>
+
+      <string id="PatronAccount">Patron account name</string>
+      <string id="PatronAccount_Help">The local standard Windows account that library users sign in with automatically. Default: Patron.
+
+The service locks this account, logs it off and erases its files after each session. It must not be an administrator.</string>
+
+      <string id="ManagePatronAccount">Create the patron account and sign it in automatically</string>
+      <string id="ManagePatronAccount_Help">Enabled or not configured: once the PC is enrolled, the service creates the patron account as a standard user (if missing) and configures automatic sign-in. While the PC is not enrolled, automatic sign-in stays off.
+
+Disabled: you manage the account and automatic sign-in yourself (for example with a domain account and Group Policy Preferences).</string>
+
+      <string id="ApplyPatronPolicies">Apply the patron account restrictions</string>
+      <string id="ApplyPatronPolicies_Help">Enabled or not configured: at every patron sign-in the service writes these restrictions into the patron account: no Task Manager, no Lock / Change password / Sign out on the Ctrl+Alt+Del screen, no Run dialog, no Command Prompt, PowerShell or Windows Terminal, no Registry Editor, no Control Panel or Settings, no Windows-key shortcuts, no shutdown from Start.
+
+They take full effect from the next sign-in after the first one.
+
+Disabled: you apply these restrictions yourself with Group Policy (needed for domain patron accounts; see the setup guide).</string>
+    </stringTable>
+    <presentationTable>
+      <presentation id="ServerUrl"><textBox refId="ServerUrlText"><label>Server address (https://...)</label></textBox></presentation>
+      <presentation id="EnrollmentCode"><textBox refId="EnrollmentCodeText"><label>Enrollment code</label></textBox></presentation>
+      <presentation id="StaffPasswordHash"><textBox refId="StaffPasswordHashText"><label>pbkdf2-sha256$...</label></textBox></presentation>
+      <presentation id="CaFile"><textBox refId="CaFileText"><label>Path to PEM file</label></textBox></presentation>
+      <presentation id="PatronAccount"><textBox refId="PatronAccountText"><label>Account name</label></textBox></presentation>
+    </presentationTable>
+  </resources>
+</policyDefinitionResources>

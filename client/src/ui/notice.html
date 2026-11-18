@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>Notice</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; }
+    html, body { margin: 0; height: 100%; font: 16px/1.45 "Segoe UI", system-ui, sans-serif; color: #1b2230; background: #fff; }
+    body { display: flex; flex-direction: column; border-top: 8px solid var(--c, #1f5f8b); padding: 22px 26px; }
+    body.warn { --c: #c27a0e; }
+    body.danger { --c: #c62828; }
+    h1 { margin: 0 0 10px; font-size: 26px; color: var(--c, #1f5f8b); }
+    p { margin: 0; flex: 1; font-size: 17px; overflow-wrap: anywhere; }
+    button { align-self: flex-end; font: 600 16px "Segoe UI", sans-serif; padding: 10px 26px; border-radius: 8px; border: 0; background: var(--c, #1f5f8b); color: #fff; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <h1 id="title"></h1>
+  <p id="text"></p>
+  <button id="ok">OK</button>
+  <script src="notice.js"></script>
+</body>
+</html>

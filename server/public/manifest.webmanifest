@@ -1,0 +1,12 @@
+{
+  "name": "Library Computers",
+  "short_name": "Library PCs",
+  "start_url": "/r",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#12161d",
+  "theme_color": "#3b44c4",
+  "icons": [
+    { "src": "/assets/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

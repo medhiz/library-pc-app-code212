@@ -1,0 +1,22 @@
+{
+  "serverUrl": "https://pc.mylibrary.org",
+
+  "pcNumber": 47,
+  "pcId": "PC-047",
+  "pcName": "PC 47",
+
+  "mode": "service",
+  "patronAccount": "Patron",
+
+  "endAction": "logoff",
+  "wipe": {
+    "enabled": true,
+    "userFolders": ["Desktop", "Downloads", "Documents", "Pictures", "Videos", "Music"],
+    "extraPaths": []
+  },
+  "uiPort": 47800,
+  "caFile": "",
+  "devMode": false,
+
+  "//": "deviceToken and staffPasswordHash go in secrets.json (SYSTEM/Administrators only). setup-pc.ps1 writes them."
+}

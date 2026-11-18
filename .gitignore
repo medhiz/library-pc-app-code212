@@ -1,0 +1,19 @@
+﻿node_modules/
+data/
+dist/
+.env
+
+client/service/bin/
+client/installer/stage/
+client/installer/obj/
+release/
+
+# local demo database and logs (test data - never upload)
+demo-data/
+*.log
+
+# secrets
+.env.*
+!.env.example
+*.pem
+*.key

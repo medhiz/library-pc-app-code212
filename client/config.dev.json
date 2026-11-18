@@ -1,0 +1,9 @@
+{
+  "serverUrl": "http://localhost:8080",
+  "deviceToken": "paste a token from the dashboard (PCs tab) or from tools/enroll-dev.js",
+  "pcNumber": 201,
+  "patronAccount": "Patron",
+  "endAction": "kill-apps",
+  "wipe": { "enabled": false },
+  "devMode": true
+}

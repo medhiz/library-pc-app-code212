@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'">
+  <title>Library PC</title>
+  <link rel="stylesheet" href="lock.css">
+</head>
+<body>
+  <header>
+    <div class="who">
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="lpcMark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6670f5"/><stop offset="1" stop-color="#3a31b0"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#lpcMark)"/><rect x="7" y="8.5" width="18" height="12" rx="2.4" fill="none" stroke="#fff" stroke-width="2.2"/><path d="M12.5 25h7M16 20.5V25" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/><circle cx="25" cy="7.5" r="3.6" fill="#f2a33a"/></svg>
+      <div class="pcnum"><span class="lbl">Computer</span><span id="pcNumber">#–</span></div>
+    </div>
+    <div class="clock" id="clock"></div>
+  </header>
+
+  <main id="main">
+    <!-- Ready: QR + code entry -->
+    <section class="panel qrpanel" id="qrPanel">
+      <h2 id="qrTitle">Scan to use this computer</h2>
+      <div class="qr" id="qr"><img id="qrImg" alt="QR code for this computer"></div>
+      <p class="hint" id="lockMessage"></p>
+    </section>
+
+    <section class="panel codepanel" id="codePanel">
+      <div class="status" id="statusBadge"></div>
+      <h2>Got a code on your phone?</h2>
+      <p class="hint">Type the 6-digit code to unlock this computer.</p>
+      <div class="digits" id="digits" aria-live="polite">
+        <span></span><span></span><span></span><span></span><span></span><span></span>
+      </div>
+      <p class="result" id="result" role="alert"></p>
+      <div class="keypad" id="keypad">
+        <button data-k="1">1</button><button data-k="2">2</button><button data-k="3">3</button>
+        <button data-k="4">4</button><button data-k="5">5</button><button data-k="6">6</button>
+        <button data-k="7">7</button><button data-k="8">8</button><button data-k="9">9</button>
+        <button data-k="clear" class="aux">Clear</button><button data-k="0">0</button><button data-k="back" class="aux" aria-label="Delete">⌫</button>
+      </div>
+    </section>
+
+    <!-- First start: staff scan the QR and tap this PC's place on the map -->
+    <section class="panel setuppanel" id="setupPanel" hidden>
+      <div class="status setup">New computer</div>
+      <h2>Set up this computer</h2>
+      <ol class="setupsteps">
+        <li>Library staff: scan the QR code with your phone.</li>
+        <li>Tap where this computer stands on the map.</li>
+        <li>This screen changes by itself within a few seconds.</li>
+      </ol>
+      <p class="hint">No camera? Open <b id="setupUrl"></b> and enter this code:</p>
+      <div class="setupcode" id="setupCode"></div>
+    </section>
+
+    <!-- Full-screen messages (preparing / ending / offline / disabled) -->
+    <section class="message" id="message" hidden>
+      <div class="spinner" id="msgSpinner"></div>
+      <h1 id="msgTitle"></h1>
+      <p id="msgText"></p>
+    </section>
+  </main>
+
+  <footer id="footer">Sessions end automatically. Everything you save on this computer is erased afterwards. <span id="trackNote" hidden>The library records the names of the apps and websites used during sessions (no addresses, titles or typing).</span> <button class="staffbtn" id="staffBtn" type="button">Staff</button></footer>
+
+  <dialog id="staff">
+    <form id="staffForm">
+      <h3>Maintenance mode</h3>
+      <p class="dlg-hint">Staff password (or scan this PC's QR code with an admin Google account).</p>
+      <input id="staffPw" type="password" autocomplete="off" placeholder="Staff password">
+      <label class="dlg-hint">For <select id="staffMin"><option value="15">15 min</option><option value="30" selected>30 min</option><option value="60">1 hour</option><option value="120">2 hours</option></select></label>
+      <div class="row"><button type="button" id="staffCancel">Cancel</button><button>Unlock</button></div>
+      <p id="staffErr"></p>
+    </form>
+  </dialog>
+
+  <script src="lock.js"></script>
+</body>
+</html>

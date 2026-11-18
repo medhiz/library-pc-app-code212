@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Library PC client - per-machine MSI (WiX Toolset 3.11+). Built by build-msi.ps1.
+
+  Installs:
+    C:\Program Files\Library PC\               lock UI (Electron) + agent source
+    C:\Program Files\Library PC\service\       LibraryPCService.exe, registered as the "LibraryPC" service:
+                                               LocalSystem, automatic start at boot, restart after 1 s on failure
+  Optional deployment properties (all written to HKLM\SOFTWARE\LibraryPC; Group Policy values in
+  HKLM\SOFTWARE\Policies\LibraryPC take precedence - see installer\admx):
+    SERVERURL          https://pc.mylibrary.org
+    ENROLLMENTCODE     from the dashboard (PCs > Enroll PCs); deleted by the service after enrolling
+    PCNUMBER           optional; default = number at the end of the computer name (LIB-PC-047 -> 47)
+    PATRONACCOUNT      default Patron
+    STAFFPASSWORDHASH  pbkdf2-sha256$... (node client/tools/hash-password.js "<password>")
+    MANAGEPATRON       1 (default) = the service creates the standard Patron account + automatic sign-in
+    APPLYPOLICIES      1 (default) = the service applies the patron restrictions at each sign-in
+    CAFILE             optional PEM of a private CA
+
+  Silent install:  msiexec /i LibraryPC-1.0.0.msi /qn SERVERURL=https://pc.mylibrary.org ENROLLMENTCODE=ABCD-EFGH-JKLM
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi" xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
+  <Product Id="*" Name="Library PC" Language="1033" Version="$(var.Version)" Manufacturer="$(var.Manufacturer)"
+           UpgradeCode="F5294433-C666-4C87-B03B-5CD4FF11C244">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64"
+             Description="Library PC - lock screen and session service for public library computers" />
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Library PC is already installed." Schedule="afterInstallInitialize" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Condition Message="Library PC requires 64-bit Windows 10 or later.">VersionNT64 AND VersionNT &gt;= 603</Condition>
+    <Condition Message="Library PC must be installed by an administrator.">Privileged</Condition>
+
+    <!-- Deployment properties (Secure = may be passed on the command line / by Group Policy transforms). -->
+    <Property Id="SERVERURL" Secure="yes" />
+    <Property Id="ENROLLMENTCODE" Secure="yes" Hidden="yes" />
+    <Property Id="PCNUMBER" Secure="yes" />
+    <Property Id="PATRONACCOUNT" Secure="yes" />
+    <Property Id="STAFFPASSWORDHASH" Secure="yes" Hidden="yes" />
+    <Property Id="MANAGEPATRON" Secure="yes" />
+    <Property Id="APPLYPOLICIES" Secure="yes" />
+    <Property Id="CAFILE" Secure="yes" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="ARPNOREPAIR" Value="1" />
+    <Property Id="ARPCOMMENTS" Value="Removing this program unlocks the library PC. Remove only as an administrator." />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="Library PC">
+          <Directory Id="SERVICEDIR" Name="service" />
+        </Directory>
+      </Directory>
+    </Directory>
+
+    <!-- The Windows service (its executable must live in the same component as ServiceInstall). -->
+    <DirectoryRef Id="SERVICEDIR">
+      <Component Id="ServiceExe" Guid="6B2EDF35-F37B-4814-9DA6-7403D0BFB47E" Win64="yes">
+        <File Id="LibraryPCServiceExe" Name="LibraryPCService.exe" Source="$(var.StageDir)\service\LibraryPCService.exe" KeyPath="yes" />
+        <ServiceInstall Id="LibraryPCService" Name="LibraryPC" DisplayName="Library PC"
+                        Description="Library PC session manager: lock screen, session timer, log-off and wipe."
+                        Type="ownProcess" Start="auto" Account="LocalSystem" ErrorControl="normal" Vital="yes">
+          <!-- Windows service recovery: restart 1 s after every failure; failure count resets daily. -->
+          <util:ServiceConfig FirstFailureActionType="restart" SecondFailureActionType="restart" ThirdFailureActionType="restart"
+                              RestartServiceDelayInSeconds="1" ResetPeriodInDays="1" />
+        </ServiceInstall>
+        <ServiceControl Id="LibraryPCServiceControl" Name="LibraryPC" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <!-- Deployment settings. Permanent, so a major upgrade (uninstall old + install new) keeps them. -->
+    <DirectoryRef Id="TARGETDIR">
+      <Component Id="RegServerUrl" Guid="0D115DFE-995B-4443-8197-C1128A08FAC0" Win64="yes" Permanent="yes">
+        <Condition>SERVERURL</Condition>
+        <RegistryValue Root="HKLM" Key="SOFTWARE\LibraryPC" Name="ServerUrl" Type="string" Value="[SERVERURL]" KeyPath="yes" />
+      </Component>
+      <Component Id="RegEnrollmentCode" Guid="830044CD-8047-4C5F-82F1-874AD325761D" Win64="yes" Permanent="yes">
+        <Condition>ENROLLMENTCODE</Condition>
+        <RegistryValue Root="HKLM" Key="SOFTWARE\LibraryPC" Name="EnrollmentCode" Type="string" Value="[ENROLLMENTCODE]" KeyPath="yes" />
+      </Component>
+      <Component Id="RegPcNumber" Guid="27999157-FF67-4A76-AB32-4EC94D6D1A11" Win64="yes" Permanent="yes">
+        <Condition>PCNUMBER</Condition>
+        <RegistryValue Root="HKLM" Key="SOFTWARE\LibraryPC" Name="PcNumber" Type="string" Value="[PCNUMBER]" KeyPath="yes" />
+      </Component>
+      <Component Id="RegPatronAccount" Guid="1005B8DE-4928-4A32-A4BC-B6FAB16966A9" Win64="yes" Permanent="yes">
+        <Condition>PATRONACCOUNT</Condition>
+        <RegistryValue Root="HKLM" Key="SOFTWARE\LibraryPC" Name="PatronAccount" Type="string" Value="[PATRONACCOUNT]" KeyPath="yes" />
+      </Component>
+      <Component Id="RegStaffPasswordHash" Guid="5ED056D8-910D-4760-84CF-0EB4B78177DD" Win64="yes" Permanent="yes">
+        <Condition>STAFFPASSWORDHASH</Condition>
+        <RegistryValue Root="HKLM" Key="SOFTWARE\LibraryPC" Name="StaffPasswordHash" Type="string" Value="[STAFFPASSWORDHASH]" KeyPath="yes" />
+      </Component>
+      <Component Id="RegManagePatron" Guid="52121D20-6481-461D-83A5-2D43D61FA119" Win64="yes" Permanent="yes">
+        <Condition>MANAGEPATRON</Condition>
+        <RegistryValue Root="HKLM" Key="SOFTWARE\LibraryPC" Name="ManagePatronAccount" Type="string" Value="[MANAGEPATRON]" KeyPath="yes" />
+      </Component>
+      <Component Id="RegApplyPolicies" Guid="581BB260-73EA-4A2A-92C2-E6A93E17E186" Win64="yes" Permanent="yes">
+        <Condition>APPLYPOLICIES</Condition>
+        <RegistryValue Root="HKLM" Key="SOFTWARE\LibraryPC" Name="ApplyPatronPolicies" Type="string" Value="[APPLYPOLICIES]" KeyPath="yes" />
+      </Component>
+      <Component Id="RegCaFile" Guid="9B1F3A52-2C1E-4E59-9E0B-6D3C4E0A7F21" Win64="yes" Permanent="yes">
+        <Condition>CAFILE</Condition>
+        <RegistryValue Root="HKLM" Key="SOFTWARE\LibraryPC" Name="CaFile" Type="string" Value="[CAFILE]" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <Feature Id="Main" Title="Library PC" Level="1" Absent="disallow">
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentRef Id="ServiceExe" />
+      <ComponentRef Id="RegServerUrl" />
+      <ComponentRef Id="RegEnrollmentCode" />
+      <ComponentRef Id="RegPcNumber" />
+      <ComponentRef Id="RegPatronAccount" />
+      <ComponentRef Id="RegStaffPasswordHash" />
+      <ComponentRef Id="RegManagePatron" />
+      <ComponentRef Id="RegApplyPolicies" />
+      <ComponentRef Id="RegCaFile" />
+    </Feature>
+  </Product>
+</Wix>

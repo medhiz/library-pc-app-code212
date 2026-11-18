@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>Staff connected</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; }
+    html, body { margin: 0; height: 100%; background: transparent; font: 600 15px "Segoe UI", system-ui, sans-serif; }
+    .bar { height: 100%; display: flex; align-items: center; gap: 12px; padding: 0 8px 0 16px; background: #c62828; color: #fff;
+           border-radius: 0 0 12px 12px; box-shadow: 0 4px 14px rgba(0,0,0,.35); }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: #fff; animation: blink 1.2s infinite; flex: none; }
+    @keyframes blink { 50% { opacity: .25; } }
+    #text { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    button { font: 700 14px "Segoe UI", sans-serif; padding: 6px 16px; border-radius: 8px; border: 0; background: #fff; color: #c62828; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div class="bar"><span class="dot"></span><span id="text">Library staff can see this screen</span><button id="stop">Stop</button></div>
+  <script src="remote-bar.js"></script>
+</body>
+</html>

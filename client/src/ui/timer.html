@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>Session timer</title>
+  <link rel="stylesheet" href="timer.css">
+</head>
+<body>
+  <div class="box" id="box">
+    <div class="drag">
+      <div class="who" id="who">PC</div>
+      <div class="time" id="time">--:--</div>
+    </div>
+    <div class="btns">
+      <button id="extend" class="add" hidden title="Add time">+30</button>
+      <button id="collapse" title="Make smaller" aria-label="Make smaller">–</button>
+      <button id="end" class="end" title="End my session">End</button>
+    </div>
+  </div>
+  <div class="confirm" id="confirm" hidden>
+    <span id="confirmText">End session &amp; erase files?</span>
+    <button id="yes" class="end">Yes, end</button><button id="no">No</button>
+  </div>
+  <script src="timer.js"></script>
+</body>
+</html>

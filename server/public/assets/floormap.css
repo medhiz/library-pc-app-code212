@@ -1,0 +1,65 @@
+/* Floor plan styles shared by the TV, the dashboard map view and the editor. */
+:root {
+  /* Same status colours as the dashboard: green free, amber reserved, blue in use, orange ending, grey offline. */
+  --fm-floor: #fffefb; --fm-room: #f4f2ec; --fm-room-line: #d8d3c6; --fm-wall: #252c4a; --fm-text: #141a2e; --fm-muted: #596075;
+  --fm-free: #16a34a; --fm-reserved: #d97706; --fm-in_use: #2563eb; --fm-ending: #ea580c; --fm-offline: #a1a8b8;
+  --fm-maintenance: #7c3aed; --fm-disabled: #475069; --fm-closed: #7b8496; --fm-unknown: #c6cad3; --fm-sel: #e11d48;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fm-floor: #11162a; --fm-room: #182038; --fm-room-line: #2e3858; --fm-wall: #c7cde3; --fm-text: #e7e9f2; --fm-muted: #9ba2b8;
+    --fm-free: #22c55e; --fm-reserved: #f59e0b; --fm-in_use: #5b8cff; --fm-ending: #fb7c3c; --fm-offline: #4f5872;
+    --fm-maintenance: #a78bfa; --fm-disabled: #343c55; --fm-closed: #48506a; --fm-unknown: #343c55; --fm-sel: #fb7185;
+  }
+}
+.floormap { width: 100%; height: 100%; display: block; user-select: none; font-family: "Segoe UI Variable Text", "Segoe UI", Inter, system-ui, sans-serif; }
+.floormap .floor { fill: var(--fm-floor); }
+.floormap .room-r { fill: var(--fm-room); stroke: var(--fm-room-line); stroke-width: 0.05; }
+.floormap .room-t { fill: var(--fm-muted); font-size: 0.42px; font-weight: 600; }
+.floormap .wall-l { stroke: var(--fm-wall); stroke-width: 0.15; stroke-linecap: round; }
+.floormap .wall-hit { stroke: transparent; stroke-width: 0.6; }
+.floormap .label-t { fill: var(--fm-text); font-weight: 600; }
+.floormap .obj-c { fill: var(--fm-floor); stroke: var(--fm-room-line); stroke-width: 0.05; }
+.floormap .obj-i { font-size: 0.5px; }
+.floormap .obj-t { fill: var(--fm-muted); font-size: 0.3px; font-weight: 600; }
+.floormap .pc-r { fill: var(--fm-unknown); stroke: rgba(0,0,0,.25); stroke-width: 0.03; }
+.floormap .pc-screen { stroke: rgba(255,255,255,.9); stroke-width: 0.07; stroke-linecap: round; }
+.floormap .pc-t { fill: #fff; font-size: 0.26px; font-weight: 700; pointer-events: none; }
+.floormap .pc-side { font-size: 0.24px; font-weight: 800; opacity: .9; }
+.floormap .pc-m { fill: var(--fm-text); font-size: 0.22px; font-weight: 600; pointer-events: none; }
+.floormap .st-free .pc-r { fill: var(--fm-free); }
+.floormap .st-reserved .pc-r { fill: var(--fm-reserved); }
+.floormap .st-in_use .pc-r { fill: var(--fm-in_use); }
+.floormap .st-ending .pc-r { fill: var(--fm-ending); }
+.floormap .st-offline .pc-r { fill: var(--fm-offline); }
+.floormap .st-maintenance .pc-r { fill: var(--fm-maintenance); }
+.floormap .st-disabled .pc-r { fill: var(--fm-disabled); }
+.floormap .st-closed .pc-r { fill: var(--fm-closed); }
+.floormap .st-unknown .pc-r { fill: var(--fm-unknown); }
+.floormap .st-unknown .pc-t, .floormap .st-offline .pc-t { fill: var(--fm-text); }
+.floormap .ghost .pc-r { fill: none; stroke: var(--fm-sel); stroke-dasharray: 0.08 0.06; }
+.floormap .ghost .pc-t { fill: var(--fm-sel); }
+.floormap .grid-s { fill: none; stroke: var(--fm-room-line); stroke-width: 0.01; opacity: .6; }
+.floormap .grid-b { fill: none; stroke: var(--fm-room-line); stroke-width: 0.025; }
+.floormap .grid-area { pointer-events: none; }
+.fm-legend { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+.fm-legend i { display: inline-block; width: 14px; height: 14px; border-radius: 4px; margin-right: 6px; vertical-align: -2px; }
+.fm-legend .free { background: var(--fm-free); } .fm-legend .reserved { background: var(--fm-reserved); } .fm-legend .in_use { background: var(--fm-in_use); }
+.fm-legend .ending { background: var(--fm-ending); } .fm-legend .offline { background: var(--fm-offline); } .fm-legend .maintenance { background: var(--fm-maintenance); }
+.fm-legend .disabled { background: var(--fm-disabled); }
+
+.floormap .dim { opacity: .22; }
+.floormap .pc.sel .pc-r { stroke: var(--fm-sel); stroke-width: 0.1; }
+
+/* walking path (phone) */
+.floormap .walk-bg { fill: none; stroke: #fff; stroke-width: 0.32; stroke-linecap: round; stroke-linejoin: round; opacity: .85; }
+.floormap .walk { fill: none; stroke: var(--fm-path, #e11d48); stroke-width: 0.16; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 0.35 0.25; animation: fm-walk 1.2s linear infinite; }
+.floormap .walk-start { fill: var(--fm-path, #e11d48); stroke: #fff; stroke-width: 0.08; }
+@keyframes fm-walk { to { stroke-dashoffset: -0.6; } }
+.floormap .target-ring { fill: none; stroke: var(--fm-path, #e11d48); stroke-width: 0.12; transform-box: fill-box; transform-origin: center; animation: fm-ring 1.6s ease-out infinite; }
+.floormap .target-ring.r2 { animation-delay: .8s; }
+@keyframes fm-ring { from { transform: scale(.6); opacity: 1; } to { transform: scale(1.6); opacity: 0; } }
+/* PC just assigned (TV) */
+.floormap .pc.flash .pc-r { animation: fm-flash .5s ease-in-out infinite alternate; stroke: #fff; stroke-width: 0.12; }
+@keyframes fm-flash { from { filter: brightness(1); } to { filter: brightness(1.9); } }
+@media (prefers-reduced-motion: reduce) { .floormap .walk, .floormap .target-ring, .floormap .pc.flash .pc-r { animation: none; } }

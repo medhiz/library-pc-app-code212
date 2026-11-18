@@ -1,0 +1,104 @@
+/* Library PC – lock screen. Same design tokens as the dashboard, phone and TV (night version). */
+:root {
+  --font: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --bg: #0a0e1c;
+  --bg2: #1a1f4a;
+  --bg3: #2a1f52;
+  --ink: #f3f4fb;
+  --muted: #a3aac6;
+  --panel: rgba(255, 255, 255, 0.055);
+  --panel-strong: rgba(255, 255, 255, 0.09);
+  --line: rgba(255, 255, 255, 0.12);
+  --accent: #8f97ff;
+  --accent-solid: #5b64f0;
+  --warm: #f2a33a;
+  --ok: #4ade80;
+  --warn: #fbbf24;
+  --danger: #ff8a80;
+}
+* { box-sizing: border-box; user-select: none; }
+html, body { margin: 0; height: 100%; overflow: hidden; }
+body {
+  background:
+    radial-gradient(70vmax 50vmax at 12% -10%, var(--bg2), transparent 60%),
+    radial-gradient(60vmax 45vmax at 105% 110%, var(--bg3), transparent 60%),
+    var(--bg);
+  color: var(--ink);
+  font: 2vmin/1.45 var(--font);
+  -webkit-font-smoothing: antialiased;
+  display: grid; grid-template-rows: auto 1fr auto;
+  cursor: default;
+}
+header { display: flex; justify-content: space-between; align-items: center; padding: 3.2vmin 4vmin 0; }
+.who { display: flex; align-items: center; gap: 2vmin; }
+.mark { width: 7.5vmin; height: 7.5vmin; flex: none; filter: drop-shadow(0 1vmin 2vmin rgba(91, 100, 240, .35)); }
+.pcnum { display: flex; flex-direction: column; }
+.pcnum .lbl { text-transform: uppercase; letter-spacing: .18em; color: var(--muted); font-size: 1.5vmin; font-weight: 700; }
+#pcNumber { font-size: 8.5vmin; font-weight: 800; line-height: 1; letter-spacing: -0.03em; }
+.clock { font-size: 4.4vmin; font-weight: 300; font-variant-numeric: tabular-nums; color: var(--ink); opacity: .85; }
+main { display: flex; align-items: center; justify-content: center; gap: 4.5vmin; padding: 2vmin 4vmin; }
+.panel {
+  background: linear-gradient(180deg, var(--panel-strong), var(--panel));
+  border: 1px solid var(--line); border-radius: 3.2vmin; padding: 4.2vmin;
+  box-shadow: 0 3vmin 8vmin -4vmin rgba(0, 0, 0, .6), inset 0 1px 0 rgba(255, 255, 255, .06);
+  backdrop-filter: blur(6px);
+}
+h2 { font-size: 3.2vmin; margin: 0 0 1.4vmin; font-weight: 700; letter-spacing: -.01em; }
+.hint { color: var(--muted); margin: 0 0 2vmin; max-width: 52vmin; }
+.qrpanel { text-align: center; }
+.qr { background: #fff; border-radius: 2.4vmin; padding: 1.8vmin; width: 42vmin; height: 42vmin; margin: 1.2vmin auto 2.4vmin; display: grid; place-items: center;
+      box-shadow: 0 0 0 1vmin rgba(143, 151, 255, .14), 0 2vmin 5vmin -2vmin rgba(0, 0, 0, .6); }
+.qr img { width: 100%; height: 100%; display: block; }
+.codepanel { width: 54vmin; }
+.status { display: inline-flex; align-items: center; gap: 1vmin; padding: .6vmin 1.8vmin; border-radius: 99px; font-weight: 700; font-size: 1.7vmin; margin-bottom: 2vmin;
+          background: rgba(74, 222, 128, .14); color: var(--ok); }
+.status::before { content: ""; width: 1.1vmin; height: 1.1vmin; border-radius: 50%; background: currentColor; box-shadow: 0 0 1.4vmin currentColor; }
+.status.reserved { background: rgba(251, 191, 36, .14); color: var(--warn); }
+.digits { display: grid; grid-template-columns: repeat(6, 1fr); gap: 1.1vmin; margin: 1vmin 0 1.2vmin; }
+.digits span { height: 8.4vmin; border-radius: 1.6vmin; border: 2px solid var(--line); display: grid; place-items: center; font-size: 4.6vmin; font-weight: 700;
+               font-variant-numeric: tabular-nums; background: rgba(0, 0, 0, .22); transition: border-color .15s, background .15s; }
+.digits span.filled { border-color: var(--accent); background: rgba(143, 151, 255, .12); }
+.digits.shake { animation: shake .35s; }
+@keyframes shake { 25% { transform: translateX(-1vmin); } 75% { transform: translateX(1vmin); } }
+.result { min-height: 2.8vmin; margin: 0 0 1.2vmin; color: var(--danger); font-weight: 600; }
+.result.ok { color: var(--ok); }
+.keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.2vmin; }
+.keypad button { height: 7.6vmin; border-radius: 1.8vmin; border: 1px solid var(--line); background: rgba(255, 255, 255, .07); color: var(--ink);
+                 font: 600 3.4vmin var(--font); cursor: pointer; transition: background .12s, transform .05s; }
+.keypad button:hover { background: rgba(255, 255, 255, .12); }
+.keypad button:active { background: rgba(143, 151, 255, .3); transform: scale(.97); }
+.keypad button:focus-visible { outline: .4vmin solid var(--accent); outline-offset: .2vmin; }
+.keypad button.aux { font-size: 2.1vmin; color: var(--muted); }
+.keypad button:disabled { opacity: .35; }
+.message { text-align: center; max-width: 90vmin; }
+.message h1 { font-size: 6vmin; margin: 2vmin 0; letter-spacing: -.02em; }
+.message p { font-size: 2.8vmin; color: var(--muted); }
+.message.danger h1 { color: var(--danger); }
+.spinner { width: 7vmin; height: 7vmin; margin: 0 auto; border-radius: 50%; border: .8vmin solid var(--line); border-top-color: var(--accent); animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+footer { text-align: center; color: var(--muted); padding: 0 4vmin 3vmin; font-size: 1.7vmin; }
+[hidden] { display: none !important; }
+.staffbtn { margin-left: 2vmin; background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 99px; padding: .3vmin 1.4vmin; font: inherit; font-size: 1.5vmin; cursor: pointer; }
+.staffbtn:hover { color: var(--ink); }
+
+/* Staff dialog */
+dialog { border: 1px solid #e5e2d9; border-radius: 16px; padding: 22px; width: 340px; font: 15px "Segoe UI Variable Text", "Segoe UI", sans-serif; color: #141a2e; box-shadow: 0 24px 60px -20px rgba(0,0,0,.6); }
+dialog::backdrop { background: rgba(5, 8, 20, .6); }
+dialog h3 { margin: 0 0 6px; font-size: 18px; }
+dialog input { width: 100%; padding: 10px 12px; font-size: 17px; margin: 8px 0; user-select: text; border: 1px solid #d3cfc3; border-radius: 10px; }
+dialog input:focus { outline: none; border-color: #3b44c4; box-shadow: 0 0 0 3px rgba(59, 68, 196, .25); }
+dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 6px; }
+dialog button { padding: 9px 16px; font: 600 14px "Segoe UI", sans-serif; border-radius: 10px; border: 1px solid #d3cfc3; background: #fff; color: #141a2e; cursor: pointer; }
+dialog .row button:last-child { background: #3b44c4; border-color: #3b44c4; color: #fff; }
+#staffErr { color: #b42318; min-height: 1em; margin: 8px 0 0; }
+dialog select { font: inherit; padding: 4px 6px; border-radius: 8px; border: 1px solid #d3cfc3; }
+.dlg-hint { color: #596075; font-size: 13.5px; margin: 0 0 6px; display: block; }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* First start: setup QR */
+.setuppanel { width: 54vmin; }
+.status.setup { background: rgba(143, 151, 255, .16); color: var(--accent); }
+.setupsteps { margin: 0 0 2.4vmin; padding-left: 3vmin; color: var(--ink); font-size: 2.3vmin; line-height: 1.6; }
+.setupsteps li { margin-bottom: .6vmin; }
+.setupcode { font: 800 6.4vmin/1 "Cascadia Mono", Consolas, monospace; letter-spacing: .14em; text-align: center; padding: 2.2vmin 1vmin; border-radius: 2vmin;
+             background: rgba(0, 0, 0, .25); border: 2px dashed rgba(143, 151, 255, .45); color: #fff; }

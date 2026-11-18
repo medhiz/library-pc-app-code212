@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Get a Computer</title>
+  <style>
+    :root { --bg: #102a3d; --ink: #ffffff; --muted: #b9cbd8; --panel: #ffffff; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    body { background: var(--bg); color: var(--ink); font: 18px/1.4 system-ui, "Segoe UI", sans-serif; display: grid; place-items: center; padding: 16px; cursor: none; }
+    .wrap { display: flex; gap: 6vw; align-items: center; flex-wrap: wrap; justify-content: center; text-align: left; }
+    .qr { background: var(--panel); padding: 2.5vmin; border-radius: 3vmin; width: min(60vmin, 520px); aspect-ratio: 1; }
+    .qr img { width: 100%; height: 100%; display: block; }
+    h1 { font-size: clamp(2rem, 6vmin, 4.5rem); margin: 0 0 2vmin; line-height: 1.05; }
+    ol { font-size: clamp(1.1rem, 2.8vmin, 2rem); color: var(--muted); padding-left: 1.2em; margin: 0 0 4vmin; }
+    li { margin-bottom: 1vmin; }
+    .free { font-size: clamp(1.4rem, 4vmin, 3rem); font-weight: 700; }
+    .free.none { color: #ffb4a8; }
+    .clock { color: var(--muted); margin-top: 1vmin; font-size: clamp(1rem, 2.2vmin, 1.5rem); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="qr"><img src="/qr/entrance.svg" alt="QR code to get a library computer"></div>
+    <div>
+      <h1>Need a computer?</h1>
+      <ol>
+        <li>Scan this code with your phone camera</li>
+        <li>Sign in with Google</li>
+        <li>Go to the PC number you get</li>
+      </ol>
+      <div class="free" id="free">&nbsp;</div>
+      <div class="clock" id="clock"></div>
+    </div>
+  </div>
+  <script>
+    async function load() {
+      try {
+        const d = await (await fetch('/api/public/availability')).json();
+        const el = document.getElementById('free');
+        let text;
+        if (!d.open) text = `Closed. ${d.closedMessage}`;
+        else if (d.free > 0 && d.waiting === 0) text = `${d.free} computer${d.free === 1 ? '' : 's'} free`;
+        else if (d.settings.queueEnabled) text = `All computers busy – ${d.waiting} waiting. Scan to join the line; we'll notify your phone.`;
+        else text = 'All computers busy – please try again in a few minutes';
+        el.textContent = text;
+        el.classList.toggle('none', !d.open || d.free === 0 || d.waiting > 0);
+        document.querySelector('.qr').style.opacity = d.open ? 1 : 0.25;
+      } catch { /* keep last value */ }
+    }
+    function tick() { document.getElementById('clock').textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
+    load(); tick(); setInterval(load, 10000); setInterval(tick, 10000);
+  </script>
+</body>
+</html>

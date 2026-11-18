@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Computers – live map</title>
+  <link rel="stylesheet" href="/assets/floormap.css">
+  <style>
+    :root { --accent: #6670f5; --bg: #0a0e1c; --bg2: #141a33; --panel: rgba(255,255,255,.05); --line: rgba(255,255,255,.1); --ink: #f3f4fb; --muted: #a3aac6;
+            --d-free: #22c55e; --d-reserved: #f5b021; --d-inuse: #ef4444; --d-off: #2b3249; --fm-path: #fff;
+            --font: "Segoe UI Variable Display", "Segoe UI", Inter, system-ui, "Noto Sans Arabic", Tahoma, sans-serif; }
+    body.light { --bg: #f1efe8; --bg2: #ffffff; --panel: #ffffff; --line: #e2ded3; --ink: #141a2e; --muted: #596075; --d-off: #a1a8b8; }
+    /* TV colours: green free, yellow reserved, red in use, dark offline/maintenance */
+    .floormap .st-free .pc-r { fill: var(--d-free); }
+    .floormap .st-reserved .pc-r { fill: var(--d-reserved); }
+    .floormap .st-in_use .pc-r, .floormap .st-ending .pc-r { fill: var(--d-inuse); }
+    .floormap .st-offline .pc-r { fill: var(--d-off); }
+    .floormap .st-reserved .pc-t { fill: #111; }
+    .floormap .pc-m { fill: #fff; font-size: 0.24px; font-weight: 800; }
+    body:not(.light) { --fm-floor: #121a25; --fm-room: #182231; --fm-room-line: #2f3d52; --fm-wall: #c9d1dc; --fm-text: #e6e9ef; --fm-muted: #9fb0c4; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; overflow: hidden; }
+    body { background: radial-gradient(120vw 70vh at 15% -10%, var(--bg2), transparent 60%), var(--bg); color: var(--ink); font-family: var(--font); cursor: none; -webkit-font-smoothing: antialiased;
+           display: grid; grid-template-rows: auto 1fr auto; height: 100vh; padding: 1.4vh 1.4vw; gap: 1.2vh; }
+    header { display: flex; align-items: center; gap: 2vw; min-width: 0; }
+    .brand { display: flex; align-items: center; gap: 1vw; min-width: 0; }
+    .brand img { height: 6vh; max-width: 14vw; object-fit: contain; }
+    .brand .mark { width: 5.6vh; height: 5.6vh; flex: none; }
+    .brand h1 { font-size: 3.6vh; font-weight: 700; letter-spacing: -.01em; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .counters .sep { display: none; }
+    .counters > span:not(.sep) { background: var(--panel); border: 1px solid var(--line); border-radius: 1.4vh; padding: .6vh 1.2vw; }
+    .card, .mapwrap { box-shadow: 0 1.5vh 4vh -2vh rgba(0,0,0,.5); }
+    body.light .card, body.light .mapwrap { box-shadow: 0 1vh 3vh -2vh rgba(20,26,46,.25); }
+    .brand .screen { color: var(--muted); font-size: 2.2vh; white-space: nowrap; }
+    .counters { display: flex; gap: 1.6vw; align-items: baseline; font-size: 3vh; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .counters b { font-size: 4.6vh; }
+    .counters .free b { color: var(--d-free); } .counters .inuse b { color: var(--d-inuse); } .counters .queue b { color: var(--d-reserved); }
+    .counters .sep { color: var(--muted); }
+    .right { margin-inline-start: auto; text-align: end; }
+    .clock { font-size: 4vh; font-weight: 300; font-variant-numeric: tabular-nums; }
+    .hours { color: var(--muted); font-size: 1.9vh; }
+    main { display: grid; grid-template-columns: 1fr auto; gap: 1.2vw; min-height: 0; }
+    .mapwrap { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 1.4vh; overflow: hidden; min-height: 0; }
+    #map { position: absolute; inset: 1vh; }
+    .overlay { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; font-size: 5vh; font-weight: 800; background: rgba(12,18,27,.82); color: #fff; padding: 4vh; }
+    .announce { position: absolute; left: 50%; top: 3vh; transform: translateX(-50%); background: var(--accent); color: #fff; border-radius: 1.6vh;
+                padding: 1.6vh 3vw; font-size: 5vh; font-weight: 800; box-shadow: 0 1vh 4vh rgba(0,0,0,.45); white-space: nowrap; animation: pop .35s ease-out; }
+    .announce small { display: block; font-size: 2.2vh; font-weight: 600; opacity: .9; text-align: center; }
+    @keyframes pop { from { transform: translateX(-50%) scale(.85); opacity: 0; } to { transform: translateX(-50%) scale(1); opacity: 1; } }
+    aside { width: 25vw; display: flex; flex-direction: column; gap: 1.2vh; min-height: 0; }
+    .card { background: var(--panel); border: 1px solid var(--line); border-radius: 1.4vh; padding: 1.6vh 1.2vw; min-height: 0; }
+    .card h2 { margin: 0 0 1vh; font-size: 2.6vh; }
+    .qr { display: flex; flex-direction: column; align-items: center; gap: 1vh; text-align: center; }
+    .qr img { width: min(19vw, 30vh); aspect-ratio: 1; background: #fff; padding: 1vh; border-radius: 1.2vh; }
+    .qr b { font-size: 2.6vh; }
+    .serving { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .8vh; }
+    .serving li { display: flex; justify-content: space-between; gap: 1vw; font-size: 2.8vh; font-weight: 700; background: rgba(255,255,255,.06); border-radius: 1vh; padding: .8vh 1vw; }
+    body.light .serving li { background: #f3f4f6; }
+    .serving li.new { outline: .4vh solid var(--accent); }
+    .serving .pc { color: var(--accent); }
+    .tickets { display: flex; flex-wrap: wrap; gap: .8vh; }
+    .tickets span { font-size: 2.6vh; font-weight: 800; font-variant-numeric: tabular-nums; padding: .5vh 1vw; border-radius: .8vh; border: 1px solid var(--line); }
+    .tickets span:first-child { background: var(--d-reserved); color: #111; border-color: transparent; }
+    .muted { color: var(--muted); font-size: 2vh; }
+    .qr-float { position: absolute; right: 1.5vh; bottom: 1.5vh; background: var(--panel); border: 1px solid var(--line); border-radius: 1.4vh; padding: 1.2vh; }
+    .qr-float img { width: 22vh; }
+    footer { display: grid; grid-template-columns: auto 1fr; gap: 2vw; align-items: center; min-width: 0; }
+    .legend { display: flex; gap: 1.4vw; font-size: 2vh; color: var(--muted); white-space: nowrap; }
+    .legend i { display: inline-block; width: 2vh; height: 2vh; border-radius: .5vh; margin-inline-end: .5vw; vertical-align: -.3vh; }
+    .ticker { overflow: hidden; white-space: nowrap; font-size: 2.6vh; font-weight: 600; mask-image: linear-gradient(90deg, transparent, #000 4%, #000 96%, transparent); }
+    .ticker .track { display: inline-block; padding-inline-start: 100%; animation: scroll linear infinite; }
+    @keyframes scroll { to { transform: translateX(-100%); } }
+    [dir="rtl"] .ticker .track { animation-name: scroll-rtl; }
+    @keyframes scroll-rtl { to { transform: translateX(100%); } }
+    .conn { position: fixed; top: .6vh; left: 50%; transform: translateX(-50%); font-size: 1.6vh; color: #fecaca; background: rgba(0,0,0,.5); padding: .3vh 1vw; border-radius: 1vh; }
+    /* Full-screen button: shown at start and whenever the mouse moves or the screen is tapped, then fades out. */
+    body.pointer { cursor: default; }
+    .fsbtn { position: fixed; right: 1.6vw; bottom: 6vh; z-index: 10; display: flex; align-items: center; gap: .8vw; font: inherit; font-size: 2.4vh; font-weight: 700;
+             padding: 1.4vh 1.6vw; border-radius: 1.2vh; border: 0; background: var(--accent); color: #fff; cursor: pointer; box-shadow: 0 .6vh 2.4vh rgba(0,0,0,.4);
+             transition: opacity .4s; }
+    .fsbtn svg { width: 3vh; height: 3vh; }
+    .fsbtn:focus-visible { outline: .5vh solid #fff; outline-offset: .4vh; }
+    .fsbtn.away { opacity: 0; pointer-events: none; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand"><img id="logo" alt="" hidden><svg class="mark" id="mark" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="lpcMark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6670f5"/><stop offset="1" stop-color="#3a31b0"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#lpcMark)"/><rect x="7" y="8.5" width="18" height="12" rx="2.4" fill="none" stroke="#fff" stroke-width="2.2"/><path d="M12.5 25h7M16 20.5V25" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/><circle cx="25" cy="7.5" r="3.6" fill="#f2a33a"/></svg><h1 id="title">Computers</h1><span class="screen" id="screenName"></span></div>
+    <div class="counters" id="counters"></div>
+    <div class="right"><div class="clock" id="clock"></div><div class="hours" id="hours"></div></div>
+  </header>
+  <main>
+    <section class="mapwrap">
+      <div id="map" aria-label="Map of the computers"></div>
+      <div class="overlay" id="closed" hidden></div>
+      <div class="announce" id="announce" hidden></div>
+      <div class="qr-float" id="qrFloat" hidden><img src="/qr/entrance.svg" alt="QR code"></div>
+    </section>
+    <aside id="side">
+      <div class="card qr" id="qrCard"><img src="/qr/entrance.svg" alt="QR code"><b data-t="scan"></b></div>
+      <div class="card" id="servingCard"><h2 data-t="goTo"></h2><ul class="serving" id="serving"></ul></div>
+      <div class="card" id="queueCard"><h2><span data-t="queue"></span> <span id="queueCount"></span></h2><div class="tickets" id="queue"></div></div>
+    </aside>
+  </main>
+  <footer><div class="legend" id="legend"></div><div class="ticker"><div class="track" id="ticker"></div></div></footer>
+  <div class="conn" id="conn" hidden>…</div>
+  <button class="fsbtn" id="fsbtn" type="button" hidden>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path id="fsIcon" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+    <span id="fsLabel">Full screen</span>
+  </button>
+
+  <script src="/assets/floormap.js"></script>
+  <script>
+  (function () {
+    'use strict';
+    const T = {
+      en: { free: 'Free', reserved: 'Reserved', inUse: 'In use', off: 'Offline / maintenance', queue: 'Queue', scan: 'Scan to get a computer', goTo: 'Go to your computer',
+            noQueue: 'Nobody waiting', noneYet: '–', closed: 'Closed', openToday: 'Open today', min: 'min', ticket: 'Ticket', reconnect: 'Reconnecting…', unknown: 'Unknown screen', fs: 'Full screen', fsExit: 'Exit full screen' },
+      fr: { free: 'Libres', reserved: 'Réservés', inUse: 'Occupés', off: 'Hors ligne / maintenance', queue: 'File d’attente', scan: 'Scannez pour obtenir un ordinateur', goTo: 'Allez à votre ordinateur',
+            noQueue: 'Personne en attente', noneYet: '–', closed: 'Fermé', openToday: 'Ouvert aujourd’hui', min: 'min', ticket: 'Ticket', reconnect: 'Reconnexion…', unknown: 'Écran inconnu', fs: 'Plein écran', fsExit: 'Quitter le plein écran' },
+      ar: { free: 'متاح', reserved: 'محجوز', inUse: 'قيد الاستخدام', off: 'غير متصل / صيانة', queue: 'قائمة الانتظار', scan: 'امسح الرمز للحصول على حاسوب', goTo: 'توجّه إلى حاسوبك',
+            noQueue: 'لا أحد في الانتظار', noneYet: '–', closed: 'مغلق', openToday: 'مفتوح اليوم', min: 'د', ticket: 'تذكرة', reconnect: 'جارٍ إعادة الاتصال…', unknown: 'شاشة غير معروفة', fs: 'ملء الشاشة', fsExit: 'الخروج من ملء الشاشة' },
+    };
+    const $ = (id) => document.getElementById(id);
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const slug = (location.pathname.match(/^\/display\/([^/]+)/) || [])[1] || '';
+    const pad = (n) => String(n).padStart(3, '0');
+    let data = null; let lang = 'en'; let langIdx = 0; let langTimer = null;
+    const flash = new Map(); // pcId -> until
+    const fresh = new Map(); // ticket -> until (highlight in the list)
+    const queueAnn = []; let annBusy = false;
+    let tickerKey = '';
+
+    const t = (k) => (T[lang] || T.en)[k] || T.en[k];
+
+    function mapState(p) {
+      if (p.state === 'free') return 'free';
+      if (p.state === 'reserved') return 'reserved';
+      if (p.state === 'in_use') return 'in_use';
+      return 'offline';
+    }
+
+    function drawMap() {
+      if (!data) return;
+      const now = Date.now();
+      for (const [k, until] of flash) if (until < now) flash.delete(k);
+      const pcs = {};
+      for (const [id, p] of Object.entries(data.pcs)) pcs[id] = { ...p, state: mapState(p) };
+      // No map yet, or no PC placed on it yet: show an automatic grid of the PCs rather than an empty screen.
+      const placed = data.layout && data.layout.data && (data.layout.data.items || []).some((i) => i.type === 'pc');
+      const layout = placed ? data.layout.data : window.FloorMap.autoLayout(pcs);
+      const zones = data.screen.zones;
+      const viewBox = window.FloorMap.zoneViewBox(layout, pcs, zones) || undefined;
+      const dim = zones.length ? new Set(Object.keys(pcs).filter((id) => !zones.includes(pcs[id].zone || ''))) : null;
+      // Minutes left shown on in-use PCs ("12 min" / "12 د").
+      const svg = window.FloorMap.render(layout, { pcs, assetUrl: (a) => `/api/map/asset/${a}`, showMinutes: true, viewBox, dim, flash: new Set(flash.keys()) });
+      $('map').innerHTML = svg.replace(/(\d+) min</g, `$1 ${t('min')}<`);
+    }
+
+    function drawText() {
+      if (!data) return;
+      const s = data.settings; const c = data.counts;
+      document.documentElement.lang = lang;
+      for (const el of [document.querySelector('header'), $('side'), document.querySelector('footer')]) el.dir = lang === 'ar' ? 'rtl' : 'ltr';
+      document.querySelectorAll('[data-t]').forEach((el) => { el.textContent = t(el.dataset.t); });
+      $('title').textContent = s.title;
+      $('screenName').textContent = data.screen.name ? `· ${data.screen.name}` : '';
+      $('counters').innerHTML = `<span class="free">${esc(t('free'))}: <b>${c.free}</b> / ${c.total}</span><span class="sep">·</span>
+        <span class="inuse">${esc(t('inUse'))}: <b>${c.inUse}</b></span>${data.screen.showQueue ? `<span class="sep">·</span>
+        <span class="queue">${esc(t('queue'))}: <b>${data.waiting}</b></span>` : ''}`;
+      const h = s.hours;
+      $('hours').textContent = s.hours.text || (h.opening && h.closing ? `${t('openToday')} ${h.opening}–${h.closing}` : '');
+      $('legend').innerHTML = [['free', 'var(--d-free)'], ['reserved', 'var(--d-reserved)'], ['inUse', 'var(--d-inuse)'], ['off', 'var(--d-off)']]
+        .map(([k, col]) => `<span><i style="background:${col}"></i>${esc(t(k))}</span>`).join('');
+      // Queue panel
+      const showQueue = data.screen.showQueue; const showQr = data.screen.showQr;
+      $('servingCard').hidden = !showQueue; $('queueCard').hidden = !showQueue;
+      $('qrCard').hidden = !(showQr && showQueue);
+      $('side').hidden = !showQueue;
+      $('qrFloat').hidden = !(showQr && !showQueue);
+      const now = Date.now();
+      $('serving').innerHTML = data.nowServing.slice(0, 6).map((n) => `<li class="${fresh.get(n.ticket) > now ? 'new' : ''}"><span>${n.firstName ? esc(n.firstName) : `${esc(t('ticket'))} ${pad(n.ticket)}`}</span><span class="pc">→ ${esc(n.pcName)}</span></li>`).join('')
+        || `<li><span class="muted">${esc(t('noneYet'))}</span></li>`;
+      $('queueCount').textContent = data.waiting ? `(${data.waiting})` : '';
+      $('queue').innerHTML = data.queue.slice(0, 30).map((q) => `<span>${pad(q)}</span>`).join('') || `<span class="muted" style="border:0">${esc(t('noQueue'))}</span>`;
+      $('closed').hidden = data.open;
+      $('closed').textContent = data.open ? '' : `${t('closed')}. ${data.closedMessage || ''}`;
+      // Ticker (restart only when the messages change)
+      const msgs = s.messages || [];
+      const key = msgs.join('|') + s.tickerSpeed;
+      if (key !== tickerKey) {
+        tickerKey = key;
+        const tr = $('ticker');
+        tr.textContent = msgs.join('     •     ');
+        tr.parentElement.hidden = !msgs.length;
+        requestAnimationFrame(() => { tr.style.animationDuration = `${Math.max(8, (tr.scrollWidth) / (s.tickerSpeed || 70))}s`; });
+      }
+    }
+
+    function applySettings() {
+      const s = data.settings;
+      document.body.classList.toggle('light', s.theme === 'light');
+      document.documentElement.style.setProperty('--accent', s.accent);
+      if (s.logoUrl) { $('logo').src = s.logoUrl; $('logo').hidden = false; } else $('logo').hidden = true;
+      $('mark').style.display = s.logoUrl ? 'none' : ''; // the library's own logo replaces the default mark
+      const langs = s.languages && s.languages.length ? s.languages : ['en'];
+      if (!langs.includes(lang)) { langIdx = 0; lang = langs[0]; }
+      clearInterval(langTimer);
+      if (langs.length > 1) langTimer = setInterval(() => { langIdx = (langIdx + 1) % langs.length; lang = langs[langIdx]; drawText(); drawMap(); showAnnouncementText(); }, s.rotateSeconds * 1000);
+    }
+
+    // "Youssef → B-07": banner + the PC flashes for 20 s.
+    let currentAnn = null;
+    function showAnnouncementText() {
+      if (!currentAnn) return;
+      const a = currentAnn;
+      $('announce').innerHTML = `${a.firstName ? esc(a.firstName) : `${esc(t('ticket'))} ${pad(a.ticket)}`} → ${esc(a.pcName)}${a.zone ? `<small>${esc(a.zone)}</small>` : ''}`;
+    }
+    function nextAnnouncement() {
+      if (annBusy || !queueAnn.length) return;
+      annBusy = true;
+      currentAnn = queueAnn.shift();
+      showAnnouncementText();
+      $('announce').hidden = false;
+      setTimeout(() => { $('announce').hidden = true; currentAnn = null; annBusy = false; nextAnnouncement(); }, 7000);
+    }
+    function announce(a) {
+      flash.set(a.pcId, Date.now() + 20000);
+      if (a.ticket) fresh.set(a.ticket, Date.now() + 60000);
+      queueAnn.push(a);
+      nextAnnouncement();
+      drawMap();
+      setTimeout(drawMap, 20500);
+    }
+
+    function onData(d) {
+      const first = !data;
+      data = d;
+      if (first || JSON.stringify(d.settings) !== JSON.stringify(onData.lastSettings)) { applySettings(); onData.lastSettings = d.settings; }
+      drawText(); drawMap();
+    }
+
+    // ------------------------------------------------ full screen (button, double-click, or the F key / TV remote OK)
+    const fsBtn = $('fsbtn');
+    const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
+    const canFs = !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
+    function toggleFs() {
+      const el = document.documentElement;
+      if (fsEl()) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      else { const p = (el.requestFullscreen || el.webkitRequestFullscreen).call(el); if (p && p.catch) p.catch(() => {}); }
+    }
+    let fsTimer = null;
+    function fsLabel() {
+      $('fsLabel').textContent = t(fsEl() ? 'fsExit' : 'fs');
+      $('fsIcon').setAttribute('d', fsEl() ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5');
+    }
+    function showFsBtn() {
+      if (!canFs) return;
+      fsLabel(); fsBtn.hidden = false; fsBtn.classList.remove('away'); document.body.classList.add('pointer');
+      clearTimeout(fsTimer);
+      fsTimer = setTimeout(() => { fsBtn.classList.add('away'); document.body.classList.remove('pointer'); }, fsEl() ? 3000 : 15000);
+    }
+    fsBtn.addEventListener('click', toggleFs);
+    document.addEventListener('dblclick', toggleFs);
+    document.addEventListener('keydown', (e) => { if (e.key === 'f' || e.key === 'F') toggleFs(); else showFsBtn(); });
+    for (const ev of ['mousemove', 'pointerdown', 'touchstart']) document.addEventListener(ev, showFsBtn, { passive: true });
+    document.addEventListener('fullscreenchange', showFsBtn);
+    document.addEventListener('webkitfullscreenchange', showFsBtn);
+    showFsBtn();
+    try { fsBtn.focus({ preventScroll: true }); } catch { /* ignore */ } // the TV remote's OK button presses it
+
+    let backoff = 1000;
+    function connect() {
+      const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/display${slug ? `?screen=${encodeURIComponent(slug)}` : ''}`);
+      ws.onopen = () => { $('conn').hidden = true; backoff = 1000; };
+      ws.onmessage = (e) => {
+        const m = JSON.parse(e.data);
+        if (m.type === 'display') onData(m.data);
+        else if (m.type === 'announce') announce(m.data);
+      };
+      ws.onclose = (e) => {
+        $('conn').hidden = false; $('conn').textContent = e.code === 4004 ? t('unknown') : t('reconnect');
+        setTimeout(connect, backoff); backoff = Math.min(backoff * 2, 30000);
+      };
+    }
+    const poll = () => fetch(`/api/display${slug ? `?screen=${encodeURIComponent(slug)}` : ''}`).then((r) => (r.ok ? r.json() : null)).then((d) => { if (d) onData(d); }).catch(() => {});
+    poll(); connect();
+    setInterval(poll, 60000); // safety net if a WebSocket message was missed
+    const tick = () => { $('clock').textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); };
+    tick(); setInterval(tick, 5000);
+    setInterval(() => { if (data) drawText(); }, 15000);
+    setTimeout(() => location.reload(), 24 * 3600 * 1000); // pick up new versions daily
+  })();
+  </script>
+</body>
+</html>

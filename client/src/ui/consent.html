@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>Library staff</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; }
+    html, body { margin: 0; height: 100%; font: 16px/1.45 "Segoe UI", system-ui, sans-serif; color: #1b2230; background: #fff; }
+    body { display: flex; flex-direction: column; border-top: 8px solid #c62828; padding: 22px 26px; }
+    h1 { margin: 0 0 10px; font-size: 24px; color: #c62828; }
+    p { margin: 0 0 8px; font-size: 17px; overflow-wrap: anywhere; }
+    .small { color: #5b6473; font-size: 14px; }
+    .row { margin-top: auto; display: flex; gap: 12px; justify-content: flex-end; }
+    button { font: 600 16px "Segoe UI", sans-serif; padding: 10px 22px; border-radius: 8px; border: 2px solid #1f5f8b; background: #fff; color: #1f5f8b; cursor: pointer; }
+    button.allow { background: #1f5f8b; color: #fff; }
+    button:focus-visible { outline: 3px solid #f0b400; outline-offset: 2px; }
+  </style>
+</head>
+<body>
+  <h1 id="title">Library staff would like to see your screen</h1>
+  <p id="text"></p>
+  <p class="small">Nothing is recorded. A red bar stays at the top of the screen while staff are connected, and you can press <b>Stop</b> on it at any time.</p>
+  <div class="row"><button id="no">Don't allow (<span id="secs">30</span>)</button><button id="yes" class="allow">Allow</button></div>
+  <script src="consent.js"></script>
+</body>
+</html>

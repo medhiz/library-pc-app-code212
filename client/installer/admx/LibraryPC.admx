@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Group Policy template for the Library PC client.
+  Copy LibraryPC.admx to \\<domain>\SYSVOL\<domain>\Policies\PolicyDefinitions\ and en-US\LibraryPC.adml to
+  ...\PolicyDefinitions\en-US\  (or to C:\Windows\PolicyDefinitions for a single PC).
+  Settings appear under: Computer Configuration > Administrative Templates > Library PC.
+  They are written to HKLM\SOFTWARE\Policies\LibraryPC, which the LibraryPC service reads at start and every 30 minutes.
+-->
+<policyDefinitions xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   revision="1.0" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <policyNamespaces>
+    <target prefix="librarypc" namespace="Library.PC.Policies" />
+    <using prefix="windows" namespace="Microsoft.Policies.Windows" />
+  </policyNamespaces>
+  <resources minRequiredRevision="1.0" />
+  <supportedOn>
+    <definitions>
+      <definition name="SUPPORTED_LibraryPC1" displayName="$(string.SUPPORTED_LibraryPC1)" />
+    </definitions>
+  </supportedOn>
+  <categories>
+    <category name="LibraryPC" displayName="$(string.Cat_LibraryPC)" />
+    <category name="LibraryPC_Patron" displayName="$(string.Cat_Patron)">
+      <parentCategory ref="LibraryPC" />
+    </category>
+  </categories>
+  <policies>
+    <policy name="ServerUrl" class="Machine" displayName="$(string.ServerUrl)" explainText="$(string.ServerUrl_Help)"
+            presentation="$(presentation.ServerUrl)" key="SOFTWARE\Policies\LibraryPC">
+      <parentCategory ref="LibraryPC" />
+      <supportedOn ref="SUPPORTED_LibraryPC1" />
+      <elements>
+        <text id="ServerUrlText" valueName="ServerUrl" required="true" maxLength="500" />
+      </elements>
+    </policy>
+    <policy name="EnrollmentCode" class="Machine" displayName="$(string.EnrollmentCode)" explainText="$(string.EnrollmentCode_Help)"
+            presentation="$(presentation.EnrollmentCode)" key="SOFTWARE\Policies\LibraryPC">
+      <parentCategory ref="LibraryPC" />
+      <supportedOn ref="SUPPORTED_LibraryPC1" />
+      <elements>
+        <text id="EnrollmentCodeText" valueName="EnrollmentCode" required="true" maxLength="40" />
+      </elements>
+    </policy>
+    <policy name="StaffPasswordHash" class="Machine" displayName="$(string.StaffPasswordHash)" explainText="$(string.StaffPasswordHash_Help)"
+            presentation="$(presentation.StaffPasswordHash)" key="SOFTWARE\Policies\LibraryPC">
+      <parentCategory ref="LibraryPC" />
+      <supportedOn ref="SUPPORTED_LibraryPC1" />
+      <elements>
+        <text id="StaffPasswordHashText" valueName="StaffPasswordHash" required="true" maxLength="300" />
+      </elements>
+    </policy>
+    <policy name="CaFile" class="Machine" displayName="$(string.CaFile)" explainText="$(string.CaFile_Help)"
+            presentation="$(presentation.CaFile)" key="SOFTWARE\Policies\LibraryPC">
+      <parentCategory ref="LibraryPC" />
+      <supportedOn ref="SUPPORTED_LibraryPC1" />
+      <elements>
+        <text id="CaFileText" valueName="CaFile" required="true" maxLength="260" />
+      </elements>
+    </policy>
+    <policy name="PatronAccount" class="Machine" displayName="$(string.PatronAccount)" explainText="$(string.PatronAccount_Help)"
+            presentation="$(presentation.PatronAccount)" key="SOFTWARE\Policies\LibraryPC">
+      <parentCategory ref="LibraryPC_Patron" />
+      <supportedOn ref="SUPPORTED_LibraryPC1" />
+      <elements>
+        <text id="PatronAccountText" valueName="PatronAccount" required="true" maxLength="20" />
+      </elements>
+    </policy>
+    <policy name="ManagePatronAccount" class="Machine" displayName="$(string.ManagePatronAccount)" explainText="$(string.ManagePatronAccount_Help)"
+            key="SOFTWARE\Policies\LibraryPC" valueName="ManagePatronAccount">
+      <parentCategory ref="LibraryPC_Patron" />
+      <supportedOn ref="SUPPORTED_LibraryPC1" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="ApplyPatronPolicies" class="Machine" displayName="$(string.ApplyPatronPolicies)" explainText="$(string.ApplyPatronPolicies_Help)"
+            key="SOFTWARE\Policies\LibraryPC" valueName="ApplyPatronPolicies">
+      <parentCategory ref="LibraryPC_Patron" />
+      <supportedOn ref="SUPPORTED_LibraryPC1" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+  </policies>
+</policyDefinitions>
