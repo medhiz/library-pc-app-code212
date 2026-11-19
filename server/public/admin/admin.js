@@ -315,6 +315,9 @@
       html += `<h3>Maintenance mode</h3><dl class="dl"><dt>By</dt><dd>${esc(p.maintenance.by)}</dd><dt>Until</dt><dd>${hm(p.maintenance.until)}</dd></dl>
         <div class="actions"><button class="btn danger small" data-a="maint-end">End maintenance (log off &amp; wipe)</button></div>`;
     }
+    // Who used this PC (near the top: click a person for their history, "Apps & sites" for what they used)
+    html += `<h3>Who used this PC <span class="muted" id="pcHistCount">${pcHist.id === p.id && pcHist.data ? `(${pcHist.data.total})` : ''}</span></h3>
+      <div class="hist" id="pcHist">${pcHistHtml(p.id)}</div>`;
     // Power
     const pw = p.power || {};
     html += `<h3>Power</h3><div class="actions">
@@ -343,9 +346,6 @@
       ${dv.registered !== null ? '<button class="btn secondary small" data-a="devclear">Stop watching</button>' : ''}</div>`;
     // Windows accounts: guest (no password) + admin only; changes with who did them
     html += `<h3>Accounts</h3><div id="pcAcc">${pcAccHtml(p.id)}</div>`;
-    // Who used this PC (click a person for their own history)
-    html += `<h3>Who used this PC <span class="muted" id="pcHistCount">${pcHist.id === p.id && pcHist.data ? `(${pcHist.data.total})` : ''}</span></h3>
-      <div class="hist" id="pcHist">${pcHistHtml(p.id)}</div>`;
     html += `<h3>PC</h3><div class="actions">
       <button class="btn secondary small" data-a="message">Send message</button>
       ${p.disabled ? '<button class="btn secondary small" data-a="enable">Put back in service</button>' : '<button class="btn secondary small" data-a="disable">Out of service…</button>'}
@@ -397,7 +397,7 @@
     return `<table><thead><tr><th>When</th><th>Who</th><th>Min</th><th>Ended by</th><th></th></tr></thead><tbody>${rows.map((r) => {
       const mins = r.endedAt ? Math.round((r.endedAt - r.startedAt) / 60000) : null;
       const who = r.user ? `<button class="linkbtn" data-openuser="${r.user.id}" title="${esc(r.user.email)}">${esc(r.user.name || r.user.email)}</button>`
-        : `<span class="muted">${esc(r.guestLabel || 'Guest')}</span>`;
+        : `<button class="linkbtn muted" data-activity="${r.id}" title="Guest session (no Google account): open its apps and websites">${esc(r.guestLabel || 'Guest')}</button>`;
       return `<tr><td>${day(r.startedAt)} ${hm(r.startedAt)}</td><td>${who}</td><td>${mins === null ? '<span class="tag in_use">now</span>' : mins}${r.extensions ? ` <span class="muted">+${r.extensions}×</span>` : ''}</td><td>${esc(REASON[r.endReason] || r.endReason || '')}</td><td><button class="linkbtn" data-activity="${r.id}">Apps &amp; sites</button></td></tr>`;
     }).join('')}</tbody></table>${pcHist.data.total > rows.length ? `<p class="muted small" style="padding:6px 10px;margin:0">Last ${rows.length} of ${pcHist.data.total}. All sessions: Sessions tab or History CSV.</p>` : ''}`;
   }
@@ -561,6 +561,10 @@
         ${kpi(T.sessions, 'Sessions')}${kpi(`${Math.round(T.minutes / 60)}<small> h</small>`, 'Time used')}${kpi(T.noShows, 'No-shows')}
         ${kpi(`${T.sessionsToday}<small>/${L.dailyMaxSessions || '∞'}</small>`, 'Sessions today')}${kpi(`${T.minutesToday}<small>/${L.dailyLimitMinutes || '∞'}</small>`, 'Minutes today')}${kpi(T.sessionsLast30Days, 'Last 30 days')}
       </div>
+      <h3>History <span class="muted">(last ${d.history.length})</span></h3>
+      <div class="hist"><table><thead><tr><th>PC</th><th>Started</th><th>Min</th><th>Ended by</th><th></th></tr></thead><tbody>
+        ${d.history.map((r) => `<tr><td>${r.pc_name ? `<button class="linkbtn" data-openpc="${esc(r.pc_id)}" title="${esc(r.pc_zone || '')}">${esc(r.pc_name)}</button>` : `<span class="muted">${esc(r.pc_id)} (removed)</span>`}</td><td>${dt(r.started_at)}</td><td>${r.ended_at ? Math.round((r.ended_at - r.started_at) / 60000) : '<span class="tag in_use">now</span>'}${r.extensions ? ` <span class="muted">+${r.extensions}×</span>` : ''}</td><td>${esc(REASON[r.end_reason] || r.end_reason || '')}</td><td><button class="linkbtn" data-activity="${r.id}">Apps &amp; sites</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">No sessions yet.</td></tr>'}
+      </tbody></table></div>
       <h3>Daily limits for this patron</h3>
       <p class="muted">Leave empty to use the library-wide setting (${L.defaults.dailyMaxSessions || 'unlimited'} sessions, ${L.defaults.dailyLimitMinutes || 'unlimited'} minutes). 0 = unlimited for this patron.</p>
       <form class="limitform" id="limitForm">
@@ -574,10 +578,7 @@
         <a class="btn secondary small" href="/api/admin/export/sessions.csv?q=${encodeURIComponent(u.email)}">History CSV</a>
         ${u.banned ? '' : '<button class="btn danger small" data-a="u-delete">Delete data…</button>'}
       </div>
-      <h3>History <span class="muted">(last ${d.history.length})</span></h3>
-      <div class="hist"><table><thead><tr><th>PC</th><th>Started</th><th>Min</th><th>Ended by</th><th></th></tr></thead><tbody>
-        ${d.history.map((r) => `<tr><td>${r.pc_name ? `<button class="linkbtn" data-openpc="${esc(r.pc_id)}" title="${esc(r.pc_zone || '')}">${esc(r.pc_name)}</button>` : `<span class="muted">${esc(r.pc_id)} (removed)</span>`}</td><td>${dt(r.started_at)}</td><td>${r.ended_at ? Math.round((r.ended_at - r.started_at) / 60000) : '<span class="tag in_use">now</span>'}${r.extensions ? ` <span class="muted">+${r.extensions}×</span>` : ''}</td><td>${esc(REASON[r.end_reason] || r.end_reason || '')}</td><td><button class="linkbtn" data-activity="${r.id}">Apps &amp; sites</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">No sessions yet.</td></tr>'}
-      </tbody></table></div>`;
+`;
   }
 
   async function userAction(b) {

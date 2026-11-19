@@ -22,7 +22,7 @@ Manages a configurable number of Windows PCs (currently about 200). Patrons sign
 | Deliverable | Where |
 |---|---|
 | Source: server, Windows client, admin dashboard | `server/`, `client/`, `server/public/admin/` |
-| Client installer (MSI) for Group Policy or script deployment | `release/LibraryPC-1.6.0.msi` (per-machine x64). Rebuild with `client/installer/build-msi.ps1` (WiX 3.11+) → `client/dist/LibraryPC-<version>.msi`. Source: [client/installer/LibraryPC.wxs](client/installer/LibraryPC.wxs). Mass deployment: Group Policy Software Installation + [ADMX template](client/installer/admx/LibraryPC.admx), or [deploy/deploy-msi.ps1](deploy/deploy-msi.ps1) |
+| Client installer (MSI) for Group Policy or script deployment | `release/LibraryPC-1.7.0.msi` (per-machine x64). Rebuild with `client/installer/build-msi.ps1` (WiX 3.11+) → `client/dist/LibraryPC-<version>.msi`. Source: [client/installer/LibraryPC.wxs](client/installer/LibraryPC.wxs). Mass deployment: Group Policy Software Installation + [ADMX template](client/installer/admx/LibraryPC.admx), or [deploy/deploy-msi.ps1](deploy/deploy-msi.ps1) |
 | Setup guide (Google OAuth, server, client installation, Group Policy) | [docs/SETUP-GUIDE.md](docs/SETUP-GUIDE.md) |
 | Privacy notice for users | [docs/PRIVACY-NOTICE.md](docs/PRIVACY-NOTICE.md) (printable), and live at `/privacy` on the server, with the current retention period filled in |
 
@@ -34,7 +34,7 @@ Manages a configurable number of Windows PCs (currently about 200). Patrons sign
 4. **At the PC.** The patron types the code on the lock screen, or scans that PC's QR code with the same Google account.
 5. **Session.** The PC unlocks and shows a small always-on-top timer (it can be moved, collapsed, or used to end the session early).
 6. **Warnings** at 10, 5 and 1 minute left (you can change these in Settings).
-7. **End.** The PC locks at once, logs the Windows account off, and at the next automatic sign-in wipes temp files, browser profiles, Downloads/Desktop/Documents/etc., the Recycle Bin and saved Windows credentials. Then the lock screen comes back.
+7. **End.** The PC locks at once, logs the Windows account off, and wipes everything the patron left: **apps they installed** (WhatsApp, Facebook, Instagram, Messenger, TikTok from the Store; Telegram, Zoom, Discord… installed into the account) with their sign-ins and data, browser profiles (history, cookies, saved passwords, Facebook/WhatsApp Web sign-ins), Microsoft/work accounts added in Windows, temp files, Downloads/Desktop/Documents/etc., startup programs, other programs' settings in the registry, the Recycle Bin and saved Windows credentials. Apps the PC had before patrons used it stay. Then the lock screen comes back. See [setup guide 6.2b](docs/SETUP-GUIDE.md).
 8. **No-show.** If the patron doesn't unlock the PC within 10 minutes, the reservation is cancelled and the PC is free again.
 
 Extras:

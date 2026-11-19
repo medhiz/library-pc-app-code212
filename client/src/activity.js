@@ -41,7 +41,7 @@ class AppTracker {
       const exe = String(a.exe || '').toLowerCase();
       if (!exe || IGNORE.has(exe)) continue;
       if (exe === 'explorer.exe' && !a.front) continue; // the desktop/taskbar is always there; count File Explorer only when used
-      const name = exe === 'explorer.exe' ? 'File Explorer' : String(a.name || exe).slice(0, 80);
+      const name = exe === 'explorer.exe' ? 'File Explorer' : String(a.name || exe).replace(/\.(Root|exe)$/i, '').slice(0, 80); // 'WhatsApp.Root' -> 'WhatsApp'
       this.totals.set(name, (this.totals.get(name) || 0) + (a.front ? Math.round(this.intervalMs / 1000) : 0));
     }
   }

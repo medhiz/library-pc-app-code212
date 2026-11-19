@@ -239,6 +239,17 @@ Also, while the lock screen is showing, the client blocks Alt+Tab, Alt+F4, Alt+E
 - In Task Manager the app shows as **Library PC** with the library logo, and the service as **Library PC Service**. Admins can still end them from Task Manager started *as administrator*, for example while troubleshooting.
 - To turn the protection off on a PC, add `"protectProcesses": false` to `C:\ProgramData\LibraryPC\config.json`.
 
+### 6.2b What is deleted when a patron leaves
+After every session (and again at the next automatic sign-in) the service logs the guest account off and deletes:
+- **Apps the patron installed**: Store apps such as WhatsApp, Facebook, Instagram, Messenger or TikTok are uninstalled for the guest account, with their data and sign-ins. Programs installed into the account (Telegram, Zoom, Discord, games…) are closed and deleted with their Start-menu shortcuts.
+- **Accounts and sign-ins**: browser profiles (history, cookies, saved passwords, so Facebook, WhatsApp Web, Gmail and so on are signed out), Microsoft, work or school accounts added in Windows, Teams and OneDrive sign-ins, saved Windows credentials.
+- **Files**: Desktop, Downloads, Documents, Pictures, Videos, Music, temp files, the Recycle Bin.
+- **Settings**: programs started at sign-in, and every other program's settings in the guest account's registry (Windows' own settings and the library's restrictions stay).
+
+**Apps the PC had before patrons are kept.** The first time it runs, the service records the apps installed on the PC (`C:\ProgramData\LibraryPC\state\apps-baseline.json`) and never removes those. Apps installed for all users, and apps staff install **during maintenance mode**, are kept too: when maintenance ends, the list is updated. To keep more apps, list their package names in `config.json` → `wipe.keepApps`. Folders in AppData to keep: `wipe.keepAppData`. Registry keys under Software to keep: `wipe.keepRegistry`.
+
+Everything is limited to the guest account (a standard, non-admin user, checked by its SID). Staff and admin accounts are never wiped.
+
 ### 6.3 Domain patron accounts (optional)
 If patrons should sign in with a domain account (e.g. `LIBRARY\libpatron`) instead of the local Patron account:
 1. Set **Patron account name** = `libpatron`, and turn **Create the patron account** and **Apply the patron account restrictions** to **Disabled**.

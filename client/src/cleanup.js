@@ -45,7 +45,29 @@ const DEFAULT_TARGETS = [
   '%LOCALAPPDATA%\\Microsoft\\Credentials',
   '%APPDATA%\\Microsoft\\Credentials',
   '%LOCALAPPDATA%\\Microsoft\\Vault',
+  // Work/school and Microsoft accounts added in Windows or apps, Teams, OneDrive sign-in, programs started at sign-in
+  '%LOCALAPPDATA%\\Packages\\Microsoft.AAD.BrokerPlugin_cw5n1h2txyewy\\LocalState',
+  '%LOCALAPPDATA%\\Packages\\Microsoft.AAD.BrokerPlugin_cw5n1h2txyewy\\AC\\TokenBroker',
+  '%APPDATA%\\Microsoft\\Teams',
+  '%LOCALAPPDATA%\\Microsoft\\Teams',
+  '%LOCALAPPDATA%\\Microsoft\\OneDrive\\settings',
+  '%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup',
 ];
+
+/**
+ * Folders emptied EXCEPT the names listed: everything else in them belongs to the patron, such as programs
+ * installed into the profile (Telegram, Zoom, Discord, WhatsApp desktop, games…) with their sign-ins and
+ * data, and their Start-menu shortcuts. Windows' own folders and Library PC are kept.
+ */
+const SWEEP = [
+  { dir: '%APPDATA%', keep: ['Microsoft', 'Library PC', 'library-pc-client'] },
+  { dir: '%LOCALAPPDATA%', keep: ['Microsoft', 'Packages', 'Temp', 'Library PC', 'library-pc-client'] },
+  { dir: '%USERPROFILE%\\AppData\\LocalLow', keep: ['Microsoft'] },
+  { dir: '%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs', keep: ['Accessibility', 'Accessories', 'Administrative Tools', 'Maintenance', 'System Tools', 'Windows PowerShell', 'Windows Tools', 'Startup', 'File Explorer.lnk', 'OneDrive.lnk'] },
+];
+
+// Patron's registry (HKCU): keys under Software that are kept; every other program's settings are removed.
+const KEEP_REGISTRY = ['Microsoft', 'Classes', 'Policies', 'Wow6432Node', 'AppDataLow'];
 const DEFAULT_USER_FOLDERS = ['Desktop', 'Downloads', 'Documents', 'Pictures', 'Videos', 'Music'];
 
 // Processes in the patron's session that must survive "close all apps" (standalone kill-apps mode).
@@ -53,9 +75,9 @@ const KEEP_PROCESSES = ['explorer', 'sihost', 'ctfmon', 'dwm', 'csrss', 'winlogo
   'taskhostw', 'textinputhost', 'startmenuexperiencehost', 'shellexperiencehost', 'searchhost', 'searchapp', 'conhost',
   'smartscreen', 'securityhealthsystray', 'dllhost', 'applicationframehost', 'systemsettingsbroker', 'lockapp', 'useroobebroker'];
 
-function run(file, args, timeout = 60_000) {
+function run(file, args, timeout = 60_000, env = null) {
   return new Promise((resolve) => {
-    execFile(file, args, { windowsHide: true, timeout }, (err, stdout, stderr) => resolve({ ok: !err, stdout: String(stdout || ''), stderr: String(stderr || '') }));
+    execFile(file, args, { windowsHide: true, timeout, ...(env ? { env: { ...process.env, ...env } } : {}) }, (err, stdout, stderr) => resolve({ ok: !err, stdout: String(stdout || ''), stderr: String(stderr || '') }));
   });
 }
 
@@ -77,6 +99,8 @@ class Cleaner {
     this.sid = opts.sid || null;
     this.patronIsAdmin = !!opts.patronIsAdmin;
     this.home = path.resolve(opts.home || os.homedir());
+    this.run = opts.run || run; // tests pass a fake
+    this.appBaselineFile = opts.appBaselineFile || null; // apps on the PC before patrons (never removed)
   }
 
   /** Why destructive cleanup is refused, or null when it is allowed. */
@@ -130,15 +154,25 @@ class Cleaner {
     return out;
   }
 
+  /** Folders emptied except Windows' own entries (see SWEEP). Only inside the patron's profile. */
+  sweeps() {
+    const w = this.cfg.wipe || {};
+    if (w.sweepAppData === false) return [];
+    const extraKeep = (w.keepAppData || []).map((s) => String(s).toLowerCase());
+    return SWEEP.map(({ dir, keep }) => ({ dir: path.resolve(this.expand(dir)), keep: new Set([...keep.map((k) => k.toLowerCase()), ...extraKeep]) }))
+      .filter(({ dir }) => { const rel = path.relative(this.home, dir); return rel && !rel.startsWith('..') && !path.isAbsolute(rel); });
+  }
+
   /** Delete the contents of every target folder. Locked files are skipped. */
   async wipeFiles() {
     let removed = 0; let failed = 0;
-    for (const dir of this.targets()) {
+    const jobs = [...this.targets().map((dir) => ({ dir, keep: new Set() })), ...this.sweeps()];
+    for (const { dir, keep } of jobs) {
       let entries;
       try { entries = await fs.promises.readdir(dir); } catch { continue; }
       for (const e of entries) {
         // Keep the shell's desktop.ini so folder names/icons stay correct.
-        if (e.toLowerCase() === 'desktop.ini') continue;
+        if (e.toLowerCase() === 'desktop.ini' || keep.has(e.toLowerCase())) continue;
         try { await fs.promises.rm(path.join(dir, e), { recursive: true, force: true, maxRetries: 2 }); removed++; } catch { failed++; }
       }
     }
@@ -156,15 +190,118 @@ class Cleaner {
         $t = ($_ -split 'Target:\\s*')[1].Trim()
         if ($t -and $t -notmatch 'virtualapp/didlogical') { cmdkey /delete:$t | Out-Null }
       }`;
-    await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ps]);
+    await this.run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ps]);
+  }
+
+  /** End programs running from the patron's profile (per-user installs such as Telegram or Zoom) so they can be deleted. */
+  async stopProfileApps() {
+    const ownDir = path.dirname(process.execPath);
+    const ps = `
+      $ErrorActionPreference = 'SilentlyContinue'
+      $home_ = $env:LPC_HOME.TrimEnd('\\') + '\\'
+      Get-CimInstance Win32_Process | Where-Object {
+        $_.ExecutablePath -and $_.ExecutablePath.StartsWith($home_, 'OrdinalIgnoreCase') -and
+        -not $_.ExecutablePath.StartsWith($env:LPC_OWN, 'OrdinalIgnoreCase') -and $_.ProcessId -ne ${process.pid}
+      } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force; $_.Name }`;
+    const r = await this.run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ps], 60_000, { LPC_HOME: this.home, LPC_OWN: `${ownDir.replace(/\\+$/, '')}\\` });
+    const names = r.stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    if (names.length) this.log.info(`[cleanup] closed programs from the profile: ${[...new Set(names)].join(', ')}`);
+  }
+
+  /**
+   * Service mode: uninstall Store apps the patron installed (WhatsApp, Facebook, Instagram, Messenger, TikTok…),
+   * with their data and sign-ins. Apps installed for every user (provisioned), frameworks, Windows' own apps and
+   * wipe.keepApps stay.
+   */
+  /** Names of the apps (Store packages) registered for the patron now. */
+  async listStoreApps() {
+    const ps = "$ErrorActionPreference = 'Stop'; Get-AppxPackage -User $env:LPC_SID | ForEach-Object { 'app ' + $_.Name }";
+    const r = await this.run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ps], 120_000, { LPC_SID: this.sid });
+    if (!r.ok) return null;
+    return [...new Set(r.stdout.split(/\r?\n/).map((s) => s.trim()).filter((s) => s.startsWith('app ')).map((s) => s.slice(4)))].sort();
+  }
+
+  loadAppBaseline() { try { const b = JSON.parse(fs.readFileSync(this.appBaselineFile, 'utf8')); return Array.isArray(b.apps) ? b.apps : null; } catch { return null; } }
+
+  /**
+   * Remember the apps the PC has now (they are never removed). Taken automatically the first time, and again
+   * when a staff maintenance session ends, so apps staff install then stay.
+   */
+  async saveAppBaseline() {
+    if (!this.serviceMode || !this.sid || !this.appBaselineFile) return null;
+    const apps = await this.listStoreApps();
+    if (!apps) return null;
+    fs.mkdirSync(path.dirname(this.appBaselineFile), { recursive: true });
+    fs.writeFileSync(this.appBaselineFile, JSON.stringify({ at: new Date().toISOString(), apps }, null, 1));
+    this.log.info(`[cleanup] app baseline saved (${apps.length} apps kept on this PC)`);
+    return apps;
+  }
+
+  async removeStoreApps() {
+    if (!this.serviceMode || !this.sid || !this.appBaselineFile) return [];
+    const baseline = this.loadAppBaseline();
+    if (!baseline) { await this.saveAppBaseline(); return []; } // first time: nothing is removed
+    const keep = [...baseline, ...((this.cfg.wipe && this.cfg.wipe.keepApps) || [])];
+    const ps = `
+      $ErrorActionPreference = 'SilentlyContinue'
+      $sid = $env:LPC_SID
+      $keep = @($env:LPC_KEEP -split '\\|')
+      $prov = @(Get-AppxProvisionedPackage -Online | ForEach-Object { $_.DisplayName })
+      Get-AppxPackage -User $sid | Where-Object {
+        -not $_.IsFramework -and -not $_.NonRemovable -and $_.SignatureKind -eq 'Store' -and
+        $prov -notcontains $_.Name -and $keep -notcontains $_.Name
+      } | ForEach-Object {
+        try { Remove-AppxPackage -Package $_.PackageFullName -User $sid -ErrorAction Stop; 'removed ' + $_.Name } catch { 'failed ' + $_.Name }
+      }`;
+    const r = await this.run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ps], 180_000, { LPC_SID: this.sid, LPC_KEEP: keep.join('|') });
+    const lines = r.stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    const removed = lines.filter((l) => l.startsWith('removed ')).map((l) => l.slice(8));
+    const failed = lines.filter((l) => l.startsWith('failed ')).map((l) => l.slice(7));
+    if (removed.length) this.log.info(`[cleanup] removed apps: ${removed.join(', ')}`);
+    if (failed.length) this.log.warn(`[cleanup] could not remove apps: ${failed.join(', ')}`);
+    return removed;
+  }
+
+  /**
+   * The patron's registry: programs started at sign-in, per-user uninstall entries and the settings of every
+   * other program under Software (Microsoft, Policies and Classes stay). Service mode: only while the
+   * patron's registry is loaded (it is never loaded by us, so Windows' own sign-in can't be disturbed).
+   */
+  async wipeRegistry() {
+    let root;
+    if (this.serviceMode) {
+      if (!/^S-1-5-21-[\d-]+$/.test(String(this.sid))) return 0;
+      root = `HKU\\${this.sid}`;
+      if (!(await this.run('reg.exe', ['query', root])).ok) return 0; // not signed in: done at the next sign-in
+    } else {
+      root = 'HKCU';
+    }
+    const cv = `${root}\\Software\\Microsoft\\Windows\\CurrentVersion`;
+    await this.run('reg.exe', ['delete', `${cv}\\Run`, '/va', '/f']);
+    await this.run('reg.exe', ['delete', `${cv}\\RunOnce`, '/va', '/f']);
+    await this.run('reg.exe', ['delete', `${cv}\\Uninstall`, '/f']);
+    const keep = new Set([...KEEP_REGISTRY, ...((this.cfg.wipe && this.cfg.wipe.keepRegistry) || [])].map((k) => String(k).toLowerCase()));
+    const list = await this.run('reg.exe', ['query', `${root}\\Software`]);
+    let n = 0;
+    for (const line of list.stdout.split(/\r?\n/)) {
+      const m = line.trim().match(/\\Software\\([^\\]+)$/i);
+      if (!m || keep.has(m[1].toLowerCase())) continue;
+      if ((await this.run('reg.exe', ['delete', `${root}\\Software\\${m[1]}`, '/f'])).ok) n++;
+    }
+    if (n) this.log.info(`[cleanup] removed the settings of ${n} programs from the patron's registry`);
+    return n;
   }
 
   /** Full wipe (service mode after logoff, or at sign-in). */
   async wipeAll() {
     const why = this.refusal();
     if (why) { this.log.info(`[cleanup] wipe skipped: ${why}`); return false; }
-    await this.wipeFiles();
-    await this.clearRecycleBinAndCredentials();
+    const step = async (name, fn) => { try { await fn(); } catch (e) { this.log.warn(`[cleanup] ${name} failed`, e.message || e); } };
+    await step('closing profile programs', () => this.stopProfileApps());
+    await step('removing apps', () => this.removeStoreApps());
+    await step('files', () => this.wipeFiles());
+    await step('registry', () => this.wipeRegistry());
+    await step('recycle bin', () => this.clearRecycleBinAndCredentials());
     return true;
   }
 
@@ -179,7 +316,7 @@ class Cleaner {
       $keep = @(${[...keep, selfName].map((k) => `'${k.replace(/'/g, "''")}'`).join(',')}, 'powershell')
       Get-Process | Where-Object { $_.SessionId -eq $sid -and $keep -notcontains $_.ProcessName.ToLower() -and $_.Id -ne $PID } |
         Stop-Process -Force`;
-    await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ps]);
+    await this.run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ps]);
   }
 
   /** Standalone: called when a session ends. Returns 'logoff' if Windows is logging off, else 'done'. */
@@ -187,7 +324,7 @@ class Cleaner {
     const why = this.refusal();
     if (why) { this.log.info(`[cleanup] skipped destructive cleanup: ${why}`); return 'done'; }
     if ((this.cfg.endAction || 'logoff') === 'logoff') {
-      await run('shutdown.exe', ['/l', '/f']); // files are wiped at the next start, when nothing holds them open
+      await this.run('shutdown.exe', ['/l', '/f']); // files are wiped at the next start, when nothing holds them open
       return 'logoff';
     }
     await this.closeApps();
@@ -197,4 +334,4 @@ class Cleaner {
   }
 }
 
-module.exports = { Cleaner, DEFAULT_TARGETS, DEFAULT_USER_FOLDERS, isLocalSystem };
+module.exports = { Cleaner, DEFAULT_TARGETS, DEFAULT_USER_FOLDERS, SWEEP, KEEP_REGISTRY, isLocalSystem };

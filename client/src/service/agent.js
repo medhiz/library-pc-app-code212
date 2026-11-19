@@ -298,6 +298,8 @@ class Agent extends EventEmitter {
             this.patronSession = null;
           }
           if (info) await this.reportSites(info);
+          // Apps staff installed during maintenance belong to the PC: remember them so the wipe keeps them.
+          if (reason === 'maintenance ended' && this.cleaner.saveAppBaseline) await this.cleaner.saveAppBaseline().catch(() => {});
           await this.cleaner.wipeAll(); // nothing is locked now; the next sign-in wipes again
         }
       } else {
@@ -578,7 +580,7 @@ async function main() {
     return { profile, patronIsAdmin };
   };
   const first = await resolveProfile();
-  const cleaner = new Cleaner(cfg, log, { serviceMode: true, home: first.profile ? first.profile.path : os.homedir(), sid: first.profile ? first.profile.sid : null, patronIsAdmin: first.patronIsAdmin });
+  const cleaner = new Cleaner(cfg, log, { serviceMode: true, home: first.profile ? first.profile.path : os.homedir(), sid: first.profile ? first.profile.sid : null, patronIsAdmin: first.patronIsAdmin, appBaselineFile: path.join(cfg.stateDir, 'apps-baseline.json') });
 
   let agent;
   const version = (() => { try { return require('../../package.json').version; } catch { return 'unknown'; } })();
