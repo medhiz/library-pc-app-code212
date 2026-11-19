@@ -535,6 +535,8 @@ class Library extends EventEmitter {
     const history = await this.db.all(`
       SELECT s.id, s.pc_id, p.number pc_number, p.name pc_name, p.location pc_zone, s.started_at, s.ends_at, s.ended_at, s.end_reason, s.extensions
       FROM sessions s LEFT JOIN pcs p ON p.id = s.pc_id WHERE s.user_id = ? ORDER BY s.started_at DESC LIMIT 200`, [userId]);
+    const devs = await this.deviceEventsBySession(history.map((h) => h.id));
+    for (const h of history) h.devices = devs.get(Number(h.id)) || [];
     const status = await this.userStatusView(userId);
     return {
       user: { id: u.id, email: u.email, name: u.name, banned: !!u.banned, banReason: u.ban_reason, createdAt: u.created_at, lastLogin: u.last_login },
@@ -1320,10 +1322,26 @@ class Library extends EventEmitter {
       FROM sessions s LEFT JOIN users u ON u.id = s.user_id
       WHERE s.pc_id = ? ORDER BY s.started_at DESC LIMIT ?`, [pcId, Math.min(500, Math.max(1, Number(limit) || 50))]);
     const total = (await this.db.one('SELECT COUNT(*) n FROM sessions WHERE pc_id = ?', [pcId])).n;
+    const devs = await this.deviceEventsBySession(rows.map((r) => r.id));
     return { total: Number(total), sessions: rows.map((r) => ({
+      devices: devs.get(Number(r.id)) || [],
       id: r.id, startedAt: r.started_at, endedAt: r.ended_at, endsAt: r.ends_at, endReason: r.end_reason, extensions: r.extensions,
       user: r.user_id ? { id: r.user_id, email: r.email, name: r.name } : null, guestLabel: r.guest_label,
     })) };
+  }
+
+  /** Peripherals unplugged / plugged back in during these sessions: Map(sessionId -> [{ kind, name, status, at }]). */
+  async deviceEventsBySession(ids) {
+    const out = new Map();
+    const list = [...new Set(ids.map(Number).filter(Boolean))];
+    if (!list.length) return out;
+    const rows = await this.db.all(`SELECT session_id, kind, name, status, at FROM device_events WHERE session_id IN (${list.map(() => '?').join(',')}) ORDER BY at`, list);
+    for (const r of rows) {
+      const k = Number(r.session_id);
+      if (!out.has(k)) out.set(k, []);
+      out.get(k).push({ kind: r.kind, name: r.name, status: r.status, at: r.at });
+    }
+    return out;
   }
 
   users({ q = '', limit = 100 } = {}) {

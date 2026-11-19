@@ -55,6 +55,7 @@ module.exports = function installActivity(Library, AppError) {
         session: { id: s.id, pcId: s.pc_id, pcName: s.pc_name, startedAt: s.started_at, endedAt: s.ended_at, user: s.user_id ? { id: s.user_id, email: s.email, name: s.name } : null, guestLabel: s.guest_label },
         tracking: this.settings().activityTracking, keptDays: this.settings().activityDays,
         apps: rows.filter((r) => r.kind === 'app').map((r) => ({ name: r.name, minutes: Math.round(r.seconds / 60), seconds: r.seconds })),
+        devices: (await this.deviceEventsBySession([s.id])).get(Number(s.id)) || [],
         sites: rows.filter((r) => r.kind === 'site').map((r) => ({ domain: r.name, visits: r.visits, first: r.first_at, last: r.last_at })),
       };
     },

@@ -150,13 +150,23 @@ module.exports = function installPower(Library, AppError) {
           return { key: d.key, cls: d.cls, name: d.name, since: b ? b.since : t };
         });
         const back = before.filter((b) => !b.used); // plugged back in
+        // Whose session was it? The one running now, or one that ended less than 3 minutes ago (a cable pulled while leaving).
+        let s = fresh.length || back.length ? await this.openSessionForPc(pcId) : null;
+        if (!s && (fresh.length || back.length)) s = await this.db.one('SELECT * FROM sessions WHERE pc_id = ? AND ended_at >= ? AND ended_at <= ? ORDER BY ended_at DESC, id DESC LIMIT 1', [pcId, t - 3 * 60_000, t]);
+        const u = s && s.user_id ? await this.getUser(s.user_id) : null;
+        const who = s ? (u ? (u.name || u.email) : (s.guest_label || 'guest')) : null;
+        const during = who ? ` during ${who}'s session` : '';
+        const record = (d, status) => this.db.run('INSERT INTO device_events(pc_id, session_id, user_id, kind, name, status, at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          [pcId, s ? s.id : null, s ? s.user_id : null, DEVICE_KINDS[d.cls] || d.cls, d.name, status, t]);
         await this.db.run('UPDATE pcs SET devices_missing = ?, devices_checked_at = ? WHERE id = ?', [JSON.stringify(now), t, pcId]);
         for (const d of fresh) {
-          await this.audit(`${pcId} (pc)`, 'device.removed', `${pc.name}: ${DEVICE_KINDS[d.cls] || d.cls} "${d.name}" unplugged`);
-          this.fire('device-alert', { pcId, pcName: pc.name, zone: pc.location || '', kind: DEVICE_KINDS[d.cls] || d.cls, name: d.name, at: t, status: 'missing' });
+          await record(d, 'removed');
+          await this.audit(`${pcId} (pc)`, 'device.removed', `${pc.name}: ${DEVICE_KINDS[d.cls] || d.cls} "${d.name}" unplugged${during}`);
+          this.fire('device-alert', { pcId, pcName: pc.name, zone: pc.location || '', kind: DEVICE_KINDS[d.cls] || d.cls, name: d.name, at: t, status: 'missing', who, userId: u ? u.id : null, sessionId: s ? s.id : null });
         }
         for (const d of back) {
-          await this.audit(`${pcId} (pc)`, 'device.returned', `${pc.name}: ${DEVICE_KINDS[d.cls] || d.cls} "${d.name}" back`);
+          await record(d, 'returned');
+          await this.audit(`${pcId} (pc)`, 'device.returned', `${pc.name}: ${DEVICE_KINDS[d.cls] || d.cls} "${d.name}" back${during}`);
           this.fire('device-alert', { pcId, pcName: pc.name, zone: pc.location || '', kind: DEVICE_KINDS[d.cls] || d.cls, name: d.name, at: t, status: 'returned' });
         }
         if (fresh.length || back.length) this.fire('changed');

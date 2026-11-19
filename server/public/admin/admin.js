@@ -76,6 +76,16 @@
   }
   window.LPC_confirm = confirmBox; // map editor, TV screens
 
+  /** "⚠ Keyboard unplugged" tags for a session's history row (plugged back in: shown with ✓). */
+  function devTags(list) {
+    const removed = (list || []).filter((e) => e.status === 'removed');
+    if (!removed.length) return '';
+    return removed.map((e) => {
+      const back = (list || []).some((x) => x.status === 'returned' && x.name === e.name && x.at >= e.at);
+      return `<br><span class="tag ${back ? 'reserved' : 'disabled'}" title="${esc(e.name)} – ${hm(e.at)}${back ? ', plugged back in' : ''}">⚠ ${esc(e.kind)} unplugged${back ? ' (back)' : ''}</span>`;
+    }).join(' ');
+  }
+
   // ------------------------------------------------------------ peripheral alert dialog
   // Unplugged library peripherals pop up at once in a dialog (with a sound) that stays until someone closes it.
   // Several alerts collect in the same dialog; one plugged back in is marked so.
@@ -85,13 +95,15 @@
     const open = devAlerts.filter((a) => !a.back).length;
     $('#devDlgTitle').textContent = open ? `⚠ ${open === 1 ? 'A peripheral was' : `${open} peripherals were`} unplugged` : '✓ All plugged back in';
     $('#devDlgList').innerHTML = devAlerts.map((a) => `<li class="${a.back ? 'back' : ''}">
-      <div><strong>${esc(a.kind)}</strong> – ${esc(a.name)}<br><span class="muted small">${esc(a.pcName)}${a.zone ? ` · ${esc(a.zone)}` : ''} · ${hm(a.at)}${a.back ? ` · <span class="ok">plugged back in ${hm(a.backAt)}</span>` : ''}</span></div>
+      <div><strong>${esc(a.kind)}</strong> – ${esc(a.name)}<br><span class="muted small">${esc(a.pcName)}${a.zone ? ` · ${esc(a.zone)}` : ''} · ${hm(a.at)}${a.who ? ` · <strong>${a.userId ? `<button type="button" class="linkbtn" data-devuser="${a.userId}">${esc(a.who)}</button>` : esc(a.who)}</strong>'s session` : ' · nobody was using it'}${a.back ? ` · <span class="ok">plugged back in ${hm(a.backAt)}</span>` : ''}</span></div>
       <button type="button" class="btn secondary small" data-devpc="${esc(a.pcId)}">Show PC</button></li>`).join('');
     if (!dlg.open) dlg.showModal();
   }
   $('#devDialog').addEventListener('click', (e) => {
     const b = e.target.closest('[data-devpc]');
     if (b) { $('#devDialog').close(); devAlerts.length = 0; openUser = null; openPc = b.dataset.devpc; renderDrawer(); }
+    const u = e.target.closest('[data-devuser]');
+    if (u) { $('#devDialog').close(); devAlerts.length = 0; openUserDrawer(Number(u.dataset.devuser)); }
   });
   $('#devDialog').addEventListener('close', () => { devAlerts.length = 0; });
 
@@ -433,7 +445,7 @@
       const mins = r.endedAt ? Math.round((r.endedAt - r.startedAt) / 60000) : null;
       const who = r.user ? `<button class="linkbtn" data-openuser="${r.user.id}" title="${esc(r.user.email)}">${esc(r.user.name || r.user.email)}</button>`
         : `<button class="linkbtn muted" data-activity="${r.id}" title="Guest session (no Google account): open its apps and websites">${esc(r.guestLabel || 'Guest')}</button>`;
-      return `<tr><td>${day(r.startedAt)} ${hm(r.startedAt)}</td><td>${who}</td><td>${mins === null ? '<span class="tag in_use">now</span>' : mins}${r.extensions ? ` <span class="muted">+${r.extensions}×</span>` : ''}</td><td>${esc(REASON[r.endReason] || r.endReason || '')}</td><td><button class="linkbtn" data-activity="${r.id}">Apps &amp; sites</button></td></tr>`;
+      return `<tr><td>${day(r.startedAt)} ${hm(r.startedAt)}</td><td>${who}${devTags(r.devices)}</td><td>${mins === null ? '<span class="tag in_use">now</span>' : mins}${r.extensions ? ` <span class="muted">+${r.extensions}×</span>` : ''}</td><td>${esc(REASON[r.endReason] || r.endReason || '')}</td><td><button class="linkbtn" data-activity="${r.id}">Apps &amp; sites</button></td></tr>`;
     }).join('')}</tbody></table>${pcHist.data.total > rows.length ? `<p class="muted small" style="padding:6px 10px;margin:0">Last ${rows.length} of ${pcHist.data.total}. All sessions: Sessions tab or History CSV.</p>` : ''}`;
   }
   async function loadPcHist(pcId) {
@@ -461,6 +473,8 @@
         <dt>Session</dt><dd>${dt(s.startedAt)} – ${s.endedAt ? hm(s.endedAt) : '<span class="tag in_use">now</span>'}</dd></dl>
       <h3>Apps <span class="muted">(time in front)</span></h3>
       <div class="hist"><table><tbody>${d.apps.map((a) => `<tr><td>${esc(a.name)}</td><td style="text-align:right">${a.minutes ? `${a.minutes} min` : '<span class="muted">opened</span>'}</td></tr>`).join('') || '<tr><td class="muted">No apps recorded for this session.</td></tr>'}</tbody></table></div>
+      <h3>Peripherals <span class="muted">(library devices)</span></h3>
+      <div class="hist"><table><tbody>${(d.devices || []).map((x) => `<tr><td>${x.status === 'removed' ? '⚠' : '✓'} ${esc(x.kind)} – ${esc(x.name)}</td><td class="${x.status === 'removed' ? '' : 'muted'}">${x.status === 'removed' ? 'unplugged' : 'plugged back in'}</td><td class="muted" style="text-align:right">${hm(x.at)}</td></tr>`).join('') || '<tr><td class="muted">Nothing was unplugged during this session.</td></tr>'}</tbody></table></div>
       <h3>Websites <span class="muted">(names only)</span></h3>
       <div class="hist"><table><tbody>${d.sites.map((x) => `<tr><td>${esc(x.domain)}</td><td class="muted">${x.visits} visit${x.visits === 1 ? '' : 's'}</td><td class="muted" style="text-align:right">${hm(x.first)}${x.last && x.last !== x.first ? `–${hm(x.last)}` : ''}</td></tr>`).join('') || `<tr><td class="muted">${s.endedAt ? 'No websites recorded for this session.' : 'Website names are read when the session ends.'}</td></tr>`}</tbody></table></div>
       <p class="muted small">${d.tracking ? `Names only – no full addresses, page titles or typing. Kept ${d.keptDays} days.` : 'Recording is turned off (Settings → Privacy). Older records are deleted after their retention period.'} This view was written to the Activity log.</p>`;
@@ -595,7 +609,7 @@
       </div>
       <h3>History <span class="muted">(last ${d.history.length})</span></h3>
       <div class="hist"><table><thead><tr><th>PC</th><th>Started</th><th>Min</th><th>Ended by</th><th></th></tr></thead><tbody>
-        ${d.history.map((r) => `<tr><td>${r.pc_name ? `<button class="linkbtn" data-openpc="${esc(r.pc_id)}" title="${esc(r.pc_zone || '')}">${esc(r.pc_name)}</button>` : `<span class="muted">${esc(r.pc_id)} (removed)</span>`}</td><td>${dt(r.started_at)}</td><td>${r.ended_at ? Math.round((r.ended_at - r.started_at) / 60000) : '<span class="tag in_use">now</span>'}${r.extensions ? ` <span class="muted">+${r.extensions}×</span>` : ''}</td><td>${esc(REASON[r.end_reason] || r.end_reason || '')}</td><td><button class="linkbtn" data-activity="${r.id}">Apps &amp; sites</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">No sessions yet.</td></tr>'}
+        ${d.history.map((r) => `<tr><td>${r.pc_name ? `<button class="linkbtn" data-openpc="${esc(r.pc_id)}" title="${esc(r.pc_zone || '')}">${esc(r.pc_name)}</button>` : `<span class="muted">${esc(r.pc_id)} (removed)</span>`}${devTags(r.devices)}</td><td>${dt(r.started_at)}</td><td>${r.ended_at ? Math.round((r.ended_at - r.started_at) / 60000) : '<span class="tag in_use">now</span>'}${r.extensions ? ` <span class="muted">+${r.extensions}×</span>` : ''}</td><td>${esc(REASON[r.end_reason] || r.end_reason || '')}</td><td><button class="linkbtn" data-activity="${r.id}">Apps &amp; sites</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">No sessions yet.</td></tr>'}
       </tbody></table></div>
       <h3>Daily limits for this patron</h3>
       <p class="muted">Leave empty to use the library-wide setting (${L.defaults.dailyMaxSessions || 'unlimited'} sessions, ${L.defaults.dailyLimitMinutes || 'unlimited'} minutes). 0 = unlimited for this patron.</p>

@@ -254,6 +254,18 @@ const SCHEMA = `
     decided_at    BIGINT
   );
   CREATE INDEX IF NOT EXISTS patron_reports_user ON patron_reports(user_id);
+  -- Library peripherals unplugged / plugged back in, linked to the session (and patron) using the PC at that moment.
+  CREATE TABLE IF NOT EXISTS device_events (
+    id         BIGSERIAL PRIMARY KEY,
+    pc_id      TEXT NOT NULL,
+    session_id BIGINT REFERENCES sessions(id) ON DELETE CASCADE,
+    user_id    BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    kind       TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    status     TEXT NOT NULL,                     -- removed | returned
+    at         BIGINT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS device_events_session ON device_events(session_id);
 `;
 
 function toPg(sql) {

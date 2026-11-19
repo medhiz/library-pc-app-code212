@@ -1407,3 +1407,33 @@ test('roles: admins do only what a super admin allowed; only super admins block 
   assert.equal((await sup('DELETE', '/api/admin/staff/helper@library.org')).status, 200);
   assert.equal((await adm('GET', '/api/admin/snapshot')).status, 401);
 });
+
+test("peripherals: an unplug is written into that patron's history (PC history, patron history, session details)", async () => {
+  const admin = await login('admin@library.org');
+  const pat = await login('cable@gmail.com');
+  const { pc } = await startSessionFor(pat);
+  const pcId = pc.cfg.pcId;
+  const uid = (await srv.db.one("SELECT id FROM users WHERE email = 'cable@gmail.com'")).id;
+  await srv.db.run('UPDATE pcs SET devices_baseline = ?, devices_missing = NULL WHERE id = ?', [JSON.stringify([{ key: 'Mouse|HID\LIBMOUSE', cls: 'Mouse', name: 'Library mouse' }]), pcId]);
+  pc.send({ type: 'devices_status', missing: ['Mouse|HID\LIBMOUSE'] });
+  await until(async () => (await srv.db.one("SELECT COUNT(*) n FROM device_events WHERE status = 'removed' AND user_id = ?", [uid])).n === 1);
+
+  const u = (await admin('GET', `/api/admin/users/${uid}`)).body;
+  const uh = u.history.find((x) => x.devices.length);
+  assert.equal(uh.devices[0].kind, 'Mouse');
+  assert.equal(uh.devices[0].status, 'removed');
+  const h = (await admin('GET', `/api/admin/pcs/${pcId}/history`)).body;
+  const hs = h.sessions.find((x) => x.devices.length);
+  assert.equal(hs.devices[0].name, 'Library mouse');
+  assert.equal(hs.user.id, uid);
+  const sid = hs.id;
+  assert.equal((await admin('GET', `/api/admin/sessions/${sid}/activity`)).body.devices[0].status, 'removed');
+  assert.ok((await srv.db.one("SELECT detail FROM audit WHERE action = 'device.removed' ORDER BY id DESC LIMIT 1")).detail.includes("during Test User's session"));
+
+  // The patron leaves; plugged back in a minute later still counts for that session.
+  pc.requestEnd();
+  await until(async () => !(await srv.library.openSessionForPc(pcId)));
+  pc.send({ type: 'devices_status', missing: [] });
+  await until(async () => (await srv.db.one("SELECT COUNT(*) n FROM device_events WHERE status = 'returned' AND session_id = ?", [sid])).n === 1);
+  await srv.db.run('UPDATE pcs SET devices_baseline = NULL, devices_missing = NULL WHERE id = ?', [pcId]);
+});
