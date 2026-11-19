@@ -218,7 +218,7 @@ For the local **Patron** account the service applies these itself at every sign-
 
 | Restriction | Registry value (HKCU) |
 |---|---|
-| No Task Manager | `Software\Microsoft\Windows\CurrentVersion\Policies\System\DisableTaskMgr = 1` |
+| No Task Manager (only when *Settings → Privacy → Patrons may open Task Manager* is off; see 6.2a) | `Software\Microsoft\Windows\CurrentVersion\Policies\System\DisableTaskMgr = 1` |
 | Ctrl+Alt+Del screen: no Lock | `…\Policies\System\DisableLockWorkstation = 1` |
 | Ctrl+Alt+Del screen: no Change password | `…\Policies\System\DisableChangePassword = 1` |
 | Ctrl+Alt+Del screen / Start: no Sign out | `…\Policies\Explorer\NoLogoff = 1` |
@@ -232,6 +232,12 @@ For the local **Patron** account the service applies these itself at every sign-
 | Don't run PowerShell, cmd, Terminal, regedit, mmc, taskmgr, wscript, cscript, mshta, msconfig, control | `…\Policies\Explorer\DisallowRun = 1` + list under `…\Explorer\DisallowRun` |
 
 Also, while the lock screen is showing, the client blocks Alt+Tab, Alt+F4, Alt+Esc, Ctrl+Esc, Ctrl+Shift+Esc and both Windows keys with a keyboard hook. Ctrl+Alt+Del itself can't be blocked by any program; with the settings above its screen offers nothing useful.
+
+### 6.2a Task Manager, and why patrons can't end Library PC
+- **Settings → Privacy → Patrons may open Task Manager** (on by default). When it is on, patrons can open Task Manager and end their own programs (a frozen browser, for example). Each PC applies the change within 30 seconds, or at the next sign-in.
+- **Library PC can't be ended by patrons.** Every 10 seconds the service gives the Library PC processes in the patron's session (`Library PC.exe`, and the keyboard helper `LibraryPCService.exe`) Windows permissions that let patrons *see* them but not end, suspend or change them. **End task** answers *Access is denied*, and so does `taskkill`. If a page of the app stops, it reloads at once. The service itself runs as SYSTEM in the background, so patrons can't end it either.
+- In Task Manager the app shows as **Library PC** with the library logo, and the service as **Library PC Service**. Admins can still end them from Task Manager started *as administrator*, for example while troubleshooting.
+- To turn the protection off on a PC, add `"protectProcesses": false` to `C:\ProgramData\LibraryPC\config.json`.
 
 ### 6.3 Domain patron accounts (optional)
 If patrons should sign in with a domain account (e.g. `LIBRARY\libpatron`) instead of the local Patron account:

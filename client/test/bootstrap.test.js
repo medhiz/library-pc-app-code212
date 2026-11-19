@@ -23,6 +23,7 @@ function fakeWindows({ gpo = {}, msi = {}, winlogon = {} } = {}) {
       const lines = Object.entries(vals).map(([k, v]) => (typeof v === 'number' ? `    ${k}    REG_DWORD    0x${v.toString(16)}` : `    ${k}    REG_SZ    ${v}`));
       return { ok: true, stdout: `\r\n${args[1]}\r\n${lines.join('\r\n')}\r\n` };
     }
+    if (file === 'reg.exe' && args[0] === 'delete' && args[2] === '/f') { delete reg[args[1]]; return { ok: true, stdout: '' }; } // whole key
     if (file === 'reg.exe' && args[0] === 'delete') { delete (reg[args[1]] || {})[args[3]]; return { ok: true, stdout: '' }; }
     if (file === 'reg.exe' && args[0] === 'add') { (reg[args[1]] ||= {})[args[3]] = args[7]; return { ok: true, stdout: '' }; }
     return { ok: true, stdout: '' };
@@ -98,6 +99,20 @@ test('patron restrictions are written into the signed-in patron hive', async () 
   assert.equal(keys['HKU\\S-1-5-21-1-2-3-1001\\Software\\Policies\\Microsoft\\Windows\\System'].DisableCMD, '1');
   assert.ok(Object.values(keys['HKU\\S-1-5-21-1-2-3-1001\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer\\DisallowRun']).includes('powershell.exe'));
   assert.equal(await boot.applyPatronPolicies('S-1-5-18'), false, 'never the SYSTEM account');
+
+  // Task Manager allowed (dashboard setting): DisableTaskMgr = 0 and taskmgr.exe no longer in the blocked list.
+  const sys = 'HKU\\S-1-5-21-1-2-3-1001\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System';
+  const list = 'HKU\\S-1-5-21-1-2-3-1001\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer\\DisallowRun';
+  assert.ok(Object.values(keys[list]).includes('taskmgr.exe'));
+  await boot.applyPatronPolicies('S-1-5-21-1-2-3-1001', { taskManager: true });
+  assert.equal(w.reg[sys].DisableTaskMgr, '0');
+  assert.ok(!Object.values(w.reg[list]).includes('taskmgr.exe'), 'old list entries are removed');
+  assert.ok(Object.values(w.reg[list]).includes('cmd.exe'), 'the rest stays blocked');
+  assert.equal(w.reg[sys].DisableRegistryTools, '1');
+  // And back off again.
+  await boot.applyPatronPolicies('S-1-5-21-1-2-3-1001', { taskManager: false });
+  assert.equal(w.reg[sys].DisableTaskMgr, '1');
+  assert.ok(Object.values(w.reg[list]).includes('taskmgr.exe'));
 });
 
 test('no enrollment code: the PC registers itself, waits, and picks up its token once approved', async () => {

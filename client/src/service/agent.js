@@ -478,6 +478,26 @@ class Agent extends EventEmitter {
 }
 
 // ---------------------------------------------------------------------- service entry point
+/**
+ * Every 10 s, give the Library PC processes in the patron's session (the lock screen / timer app and the
+ * keyboard-block helper) a security descriptor that lets the patron see them in Task Manager but not end
+ * them: "End task" answers "Access is denied". Admins can still end them from an elevated Task Manager.
+ * Turn off with "protectProcesses": false in config.json.
+ */
+function startProtection(serviceExe, uiExe, cfg, log) {
+  if (process.platform !== 'win32' || !serviceExe || cfg.protectProcesses === false) return null;
+  const { helperRunner } = require('../accounts');
+  const run = helperRunner(serviceExe);
+  const names = [...new Set([path.basename(uiExe), path.basename(serviceExe)])];
+  let warned = false;
+  const tick = async () => {
+    const r = await run(['--protect', ...names]);
+    if (!r.ok && !warned) { warned = true; log.warn('[protect] could not protect the app processes', r.stderr || ''); }
+  };
+  setTimeout(tick, 3000);
+  return setInterval(tick, 10_000);
+}
+
 async function main() {
   const os = require('os');
   const WebSocket = require('ws');
@@ -543,6 +563,7 @@ async function main() {
     sserver.on('connection', (conn) => sagent.attachUi(conn));
     await sserver.listen();
     sagent.start();
+    startProtection(serviceExe, sUiExe, scfg, log);
     log.info('[setup] waiting for staff to place this PC (QR code on the screen)');
   }
 
@@ -568,6 +589,18 @@ async function main() {
   agent.accountWatcher = new AccountWatcher({ run: helperRunner(serviceExe), clearGuestPassword: (a) => boot.clearPatronPassword(a), client, cfg, stateFile: path.join(cfg.stateDir, 'accounts.json'), log });
   setTimeout(() => agent.accountWatcher.check(), 20_000);
   setInterval(() => agent.accountWatcher.check(), 60_000);
+  // Task Manager for patrons is a dashboard setting; remember the last value for when the server can't be reached.
+  const policyFile = path.join(cfg.stateDir, 'policy.json');
+  let lastTaskManager = (() => { try { return !!JSON.parse(fs.readFileSync(policyFile, 'utf8')).taskManager; } catch { return true; } })();
+  const taskManagerAllowed = () => {
+    const s = client.server;
+    if (s && typeof s.taskManager === 'boolean' && s.taskManager !== lastTaskManager) {
+      lastTaskManager = s.taskManager;
+      try { fs.writeFileSync(policyFile, JSON.stringify({ taskManager: lastTaskManager })); } catch { /* next time */ }
+    }
+    return lastTaskManager;
+  };
+  let applied = null; // { sid, taskManager } last written into the patron's hive
   // At every patron sign-in: pick up the profile (it exists after the first sign-in) and re-apply the restrictions.
   agent.onPatronSignIn = async () => {
     const { profile, patronIsAdmin } = await resolveProfile();
@@ -575,8 +608,21 @@ async function main() {
     cleaner.patronIsAdmin = patronIsAdmin;
     const deploy = await boot.deploySettings().catch(() => ({}));
     const apply = deploy.ApplyPatronPolicies === undefined ? true : Number(deploy.ApplyPatronPolicies) !== 0;
-    if (apply && profile) await boot.applyPatronPolicies(profile.sid);
+    if (apply && profile) {
+      const taskManager = taskManagerAllowed();
+      await boot.applyPatronPolicies(profile.sid, { taskManager });
+      applied = { sid: profile.sid, taskManager };
+    }
   };
+  // An admin changed the Task Manager setting: update the signed-in patron's restrictions too.
+  setInterval(() => {
+    const taskManager = taskManagerAllowed();
+    if (applied && applied.taskManager !== taskManager) {
+      applied.taskManager = taskManager;
+      boot.applyPatronPolicies(applied.sid, { taskManager }).catch(() => {});
+    }
+  }, 30_000);
+  startProtection(serviceExe, uiExe, cfg, log);
   // Pick up Group Policy changes (new server URL, staff password, …) every 30 minutes.
   setInterval(() => { boot.apply().catch((e) => log.warn('[agent] periodic setup', e.message)); }, 30 * 60_000);
 

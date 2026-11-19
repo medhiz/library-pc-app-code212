@@ -48,13 +48,14 @@ const SETTING_KEYS = {
   remoteView: 'remote_view', installPage: 'install_page',
   activityTracking: 'activity_tracking', activityDays: 'activity_days',
   manageAdminPassword: 'manage_admin_password', adminAccount: 'admin_account',
+  taskManager: 'task_manager',
 };
 // Live screen view / remote control from the dashboard:
 //   ask    – during a patron's session the patron must allow it on the PC (default)
 //   notify – no question, but the PC always shows a red "staff can see this screen" bar
 //   off    – disabled
 const REMOTE_VIEW = ['ask', 'notify', 'off'];
-const BOOLEAN_SETTINGS = new Set(['walkupEnabled', 'extensionEnabled', 'queueEnabled', 'installPage', 'activityTracking', 'manageAdminPassword']);
+const BOOLEAN_SETTINGS = new Set(['walkupEnabled', 'extensionEnabled', 'queueEnabled', 'installPage', 'activityTracking', 'manageAdminPassword', 'taskManager']);
 
 class AppError extends Error {
   constructor(code, message, extra = {}) {
@@ -136,6 +137,7 @@ class Library extends EventEmitter {
       activityTracking: s.activity_tracking === '1',       // record app + website names (off unless turned on)
       activityDays: clampInt(s.activity_days, 1, 365, 30),
       manageAdminPassword: s.manage_admin_password === '1', // the service sets + rotates the PCs' admin password (shown to admins)
+      taskManager: s.task_manager !== '0',                 // patrons may open Task Manager (Library PC itself can't be ended)
       adminAccount: String(s.admin_account || '').trim().slice(0, 20),  // '' = the PC's only enabled admin account // public /install page with the PC installer (on unless turned off)
     };
   }
@@ -324,6 +326,7 @@ class Library extends EventEmitter {
       maintenance: st.state === 'maintenance' ? { until: st.pc.maintenance_until, by: st.pc.maintenance_by } : null,
       warnMinutes: s.warnMinutes,
       tracking: s.activityTracking,
+      taskManager: s.taskManager,
       accounts: { manageAdmin: s.manageAdminPassword, adminAccount: s.adminAccount }, // guest + admin account policy // the PC records app + website names (and says so on the lock screen)
       devices: this.deviceWatchList(st.pc), // the library's own peripherals this PC must watch
       serverTime: t,

@@ -288,6 +288,7 @@
         <label class="check"><input type="checkbox" name="manageAdminPassword"> Manage the PCs' admin password: each PC gets its own strong random password, shown here to admins (each look is logged). If someone changes it on the PC, you are alerted with who did it and the PC sets a new one.</label>
         <label>Admin account name on the PCs (empty = the only enabled admin account)<input name="adminAccount" maxlength="20" placeholder="e.g. LibraryAdmin"></label>
         <p class="muted small">The guest account never has a password. Any password put on it is removed within a minute, and any new account, password change or new administrator is reported with who did it (PC dialog → Accounts, and the Activity log).</p>
+        <label class="check"><input type="checkbox" name="taskManager"> Patrons may open Task Manager. They see Library PC in it but can't end it ("Access is denied"); it applies at the next sign-in on each PC.</label>
         <label class="check"><input type="checkbox" name="activityTracking"> Record the names of the apps used and websites visited during each session (names only – no full addresses, page titles or typing)</label>
         <label>Keep app and website names for (days)<input type="number" name="activityDays" min="1" max="365"></label>
         <p class="muted small">When this is on, the lock screen and the privacy notice tell patrons. Only admins can see it (PC or patron history → a session's "Apps &amp; sites"), and every look is written to the Activity log. Check your data-protection rules before turning it on.</p>

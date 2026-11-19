@@ -1309,6 +1309,12 @@ test('accounts: changes reported with who did it, extra accounts flagged, manage
   ws.alerts = []; ws.on('message', (m) => { const x = JSON.parse(m); if (x.type === 'alert' && x.data.category === 'account') ws.alerts.push(x.data); });
   await new Promise((r) => ws.once('open', r));
 
+  // Task Manager for patrons: on by default, the admin can turn it off, and the PC learns it.
+  await until(() => pc.server && pc.server.taskManager === true);
+  await admin('PUT', '/api/admin/settings', { taskManager: false });
+  await until(() => pc.server.taskManager === false);
+  await admin('PUT', '/api/admin/settings', { taskManager: true });
+
   // The PC learns the policy.
   await admin('PUT', '/api/admin/settings', { manageAdminPassword: true, adminAccount: '' });
   await until(() => pc.server.accounts && pc.server.accounts.manageAdmin === true);

@@ -43,7 +43,10 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("Library PC Service")]
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyProduct("Library PC")]
+[assembly: System.Reflection.AssemblyDescription("Library PC session service")]
+[assembly: System.Reflection.AssemblyVersion("1.6.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.6.0.0")]
 
 namespace LibraryPC
 {
@@ -78,6 +81,7 @@ namespace LibraryPC
                         case "--accounts": return Accounts.List();
                         case "--account-events": return Accounts.Events(rest.Count > 1 ? long.Parse(rest[1]) : 0);
                         case "--set-password": return Accounts.SetPassword(rest[1]);
+                        case "--protect": return Protector.Run(rest);
                         case "--console":
                             var host = new AgentHost();
                             host.Start();
@@ -530,6 +534,67 @@ namespace LibraryPC
                 u.SetPassword(pw);
             }
             Console.WriteLine("ok");
+            return 0;
+        }
+    }
+
+    // ------------------------------------------------------------------ process protection
+    /// <summary>
+    /// Gives the Library PC processes in the patron's session a security descriptor that lets the patron see them
+    /// (Task Manager shows them) but not end, suspend or change them: "End task" answers "Access is denied".
+    /// SYSTEM and Administrators keep full access, so staff can still end them from an elevated Task Manager.
+    /// The OWNER RIGHTS entry removes the owner's implicit right to change the descriptor back.
+    /// Usage: --protect "Library PC.exe" [LibraryPCService.exe ...] [--pid N ...]   (names: processes outside session 0)
+    /// </summary>
+    static class Protector
+    {
+        // 0x1FFFFF = PROCESS_ALL_ACCESS; 0x101000 = SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION (name, path, CPU in Task Manager)
+        const string Sddl = "D:P(A;;0x1FFFFF;;;SY)(A;;0x1FFFFF;;;BA)(A;;0x101000;;;OW)(A;;0x101000;;;WD)";
+        const uint WRITE_DAC = 0x00040000;
+        const int SE_KERNEL_OBJECT = 6;
+        const uint DACL_SECURITY_INFORMATION = 0x4, PROTECTED_DACL_SECURITY_INFORMATION = 0x80000000;
+
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(string sddl, uint revision, out IntPtr sd, out uint size);
+        [DllImport("advapi32.dll", SetLastError = true)]
+        static extern bool GetSecurityDescriptorDacl(IntPtr sd, out bool present, out IntPtr dacl, out bool defaulted);
+        [DllImport("advapi32.dll")]
+        static extern uint SetSecurityInfo(IntPtr handle, int objectType, uint info, IntPtr owner, IntPtr group, IntPtr dacl, IntPtr sacl);
+        [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+        [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr p);
+
+        public static int Run(List<string> args)
+        {
+            var pids = new List<int>();
+            for (int i = 1; i < args.Count; i++)
+            {
+                if (args[i] == "--pid" && i + 1 < args.Count) { pids.Add(int.Parse(args[++i])); continue; }
+                string name = Path.GetFileNameWithoutExtension(args[i]);
+                foreach (var p in Process.GetProcessesByName(name))
+                {
+                    try { if (p.SessionId != 0) pids.Add(p.Id); } catch { }
+                    p.Dispose();
+                }
+            }
+            IntPtr sd; uint size;
+            if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(Sddl, 1, out sd, out size)) throw new Win32Exception();
+            int ok = 0, failed = 0;
+            try
+            {
+                bool present, defaulted; IntPtr dacl;
+                if (!GetSecurityDescriptorDacl(sd, out present, out dacl, out defaulted)) throw new Win32Exception();
+                foreach (int pid in pids)
+                {
+                    IntPtr h = OpenProcess(WRITE_DAC, false, pid);
+                    if (h == IntPtr.Zero) { failed++; continue; }
+                    uint r = SetSecurityInfo(h, SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, IntPtr.Zero, IntPtr.Zero, dacl, IntPtr.Zero);
+                    CloseHandle(h);
+                    if (r == 0) ok++; else failed++;
+                }
+            }
+            finally { LocalFree(sd); }
+            Console.WriteLine("{\"protected\":" + ok + ",\"failed\":" + failed + "}");
             return 0;
         }
     }

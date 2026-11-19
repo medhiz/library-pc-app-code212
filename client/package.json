@@ -1,7 +1,7 @@
 {
   "name": "library-pc-client",
   "productName": "Library PC",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Lock screen and session timer for library PCs",
   "main": "src/main.js",
   "private": true,
@@ -18,7 +18,8 @@
   },
   "devDependencies": {
     "electron": "^33.2.1",
-    "electron-builder": "^25.1.8"
+    "electron-builder": "^25.1.8",
+    "rcedit": "4.0.1"
   },
   "build": {
     "appId": "org.library.pcclient",

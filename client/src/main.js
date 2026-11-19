@@ -114,11 +114,12 @@ function onAgentMessage(msg) {
 // ------------------------------------------------------------------ windows
 function lockWindowOptions(display, primary) {
   const { x, y, width, height } = display.bounds;
+  // Test mode (devMode) is full screen too, but not always on top and not kiosk, so you can still reach other
+  // windows with Alt+Tab. Leave it with Ctrl+Shift+Q; F11 switches between full screen and a window.
   const dev = cfg.devMode;
   return {
-    x: dev ? undefined : x, y: dev ? undefined : y,
-    width: dev ? 1100 : width, height: dev ? 700 : height,
-    show: false, frame: dev, kiosk: !dev && primary, fullscreen: !dev, alwaysOnTop: !dev,
+    x, y, width, height,
+    show: false, frame: false, kiosk: !dev && primary, fullscreen: true, alwaysOnTop: !dev,
     skipTaskbar: !dev, resizable: dev, minimizable: dev, closable: dev, movable: dev,
     backgroundColor: '#0f2233', title: 'Library PC',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, devTools: !!dev },
@@ -137,12 +138,20 @@ function createLockWindows() {
     w.loadFile(path.join(UI, isPrimary ? 'lock.html' : 'blank.html'));
     w.on('close', (e) => { if (!allowQuit) e.preventDefault(); });
     hardenWebContents(w, true);
-    w.webContents.on('did-finish-load', () => sendLockState());
+    w.webContents.on('did-finish-load', () => {
+      sendLockState();
+      if (cfg.devMode && isPrimary) w.webContents.executeJavaScript(`(() => { const d = document.createElement('div'); d.textContent = 'Test mode - Ctrl+Shift+Q to quit, F11 for a window'; d.style.cssText = 'position:fixed;left:12px;bottom:10px;font:12px system-ui;color:#fff;opacity:.55;z-index:99999;pointer-events:none'; document.body.appendChild(d); })()`).catch(() => {});
+    });
     lockWins.push(w);
   }
 }
 
 function hardenWebContents(w, isLock) {
+  // If a window's page process is ended (Task Manager, crash), load the page again at once.
+  w.webContents.on('render-process-gone', (_e, d) => {
+    log.warn(`[ui] page process gone (${d.reason}) - reloading`);
+    setTimeout(() => { if (!w.isDestroyed()) w.webContents.reload(); }, 300);
+  });
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   w.webContents.on('will-navigate', (e) => e.preventDefault());
   w.webContents.on('before-input-event', (e, input) => {
@@ -153,7 +162,12 @@ function hardenWebContents(w, isLock) {
       e.preventDefault();
       return;
     }
-    if (cfg.devMode) return;
+    if (cfg.devMode) {
+      // Test mode only: Ctrl+Shift+Q quits, F11 toggles full screen.
+      if (input.type === 'keyDown' && input.control && input.shift && k === 'q') { e.preventDefault(); allowQuit = true; app.quit(); }
+      else if (isLock && input.type === 'keyDown' && k === 'f11') { e.preventDefault(); w.setFullScreen(!w.isFullScreen()); }
+      return;
+    }
     if ((input.alt && k === 'f4') || (input.control && ['w', 'r', 'q', 'n', 't', 'p'].includes(k)) || ['f5', 'f11', 'f12'].includes(k)) e.preventDefault();
   });
 }

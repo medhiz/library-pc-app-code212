@@ -23,6 +23,15 @@ New-Item -ItemType Directory -Force $app, $svc | Out-Null
 Copy-Item "$electronDist\*" $app -Recurse
 Rename-Item (Join-Path $app 'electron.exe') 'Library PC.exe'
 Remove-Item (Join-Path $app 'resources\default_app.asar') -ErrorAction SilentlyContinue
+# Name and logo shown in Task Manager ("Library PC" instead of "Electron"). rcedit comes with npm install.
+$version = (Get-Content (Join-Path $client 'package.json') -Raw | ConvertFrom-Json).version
+$rcedit = Join-Path $client 'node_modules\rcedit\bin\rcedit-x64.exe'
+if (-not (Test-Path $rcedit)) { throw "rcedit not found. Run 'npm install' in client\ first." }
+& $rcedit (Join-Path $app 'Library PC.exe') --set-icon (Join-Path $client 'build\icon.ico') `
+  --set-version-string FileDescription 'Library PC' --set-version-string ProductName 'Library PC' `
+  --set-version-string InternalName 'Library PC' --set-version-string OriginalFilename 'Library PC.exe' `
+  --set-version-string CompanyName 'Library PC' --set-file-version $version --set-product-version $version
+if ($LASTEXITCODE -ne 0) { throw "rcedit failed ($LASTEXITCODE)" }
 
 # 2. The client app (unpacked, like electron-builder with asar=false)
 $res = Join-Path $app 'resources\app'

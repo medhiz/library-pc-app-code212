@@ -267,15 +267,22 @@ function createBootstrap({ run = defaultRun, post = postJson, log = console, dat
     return r.ok;
   }
 
-  /** Write the patron restrictions into the signed-in patron's hive (HKU\<SID>). */
-  async function applyPatronPolicies(sid) {
+  /**
+   * Write the patron restrictions into the signed-in patron's hive (HKU\<SID>).
+   * taskManager: true lets the patron open Task Manager; the service protects the Library PC processes,
+   * so "End task" on them is refused.
+   */
+  async function applyPatronPolicies(sid, { taskManager = false } = {}) {
     if (!/^S-1-5-21-[\d-]+$/.test(String(sid))) return false;
     const root = `HKU\\${sid}\\Software`;
-    for (const [key, name, value] of PATRON_POLICIES) {
+    for (const [key, name, value] of patronPolicies({ taskManager })) {
       await run('reg.exe', ['add', `${root}\\${key}`, '/v', name, '/t', 'REG_DWORD', '/d', String(value), '/f']);
     }
-    for (let i = 0; i < DISALLOW_RUN.length; i++) {
-      await run('reg.exe', ['add', `${root}\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer\\DisallowRun`, '/v', String(i + 1), '/t', 'REG_SZ', '/d', DISALLOW_RUN[i], '/f']);
+    const listKey = `${root}\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer\\DisallowRun`;
+    await run('reg.exe', ['delete', listKey, '/f']); // start the list fresh (an older list may still name taskmgr.exe)
+    const list = disallowRun({ taskManager });
+    for (let i = 0; i < list.length; i++) {
+      await run('reg.exe', ['add', listKey, '/v', String(i + 1), '/t', 'REG_SZ', '/d', list[i], '/f']);
     }
     return true;
   }
@@ -283,4 +290,7 @@ function createBootstrap({ run = defaultRun, post = postJson, log = console, dat
   return { apply, deploySettings, applyPatronPolicies, ensurePatronSignIn, clearPatronPassword };
 }
 
-module.exports = { createBootstrap, parseReg, postJson, PATRON_POLICIES, DISALLOW_RUN, POLICY_KEY, MSI_KEY };
+const patronPolicies = ({ taskManager = false } = {}) => PATRON_POLICIES.map(([k, n, v]) => [k, n, n === 'DisableTaskMgr' && taskManager ? 0 : v]);
+const disallowRun = ({ taskManager = false } = {}) => DISALLOW_RUN.filter((x) => !(taskManager && x === 'taskmgr.exe'));
+
+module.exports = { createBootstrap, parseReg, postJson, PATRON_POLICIES, DISALLOW_RUN, patronPolicies, disallowRun, POLICY_KEY, MSI_KEY };
