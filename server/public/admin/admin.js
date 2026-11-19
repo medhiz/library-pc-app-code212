@@ -20,8 +20,8 @@
 
   async function api(method, url, body) {
     const res = await fetch(url, { method, credentials: 'same-origin', headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
-    if (res.status === 401 || res.status === 403) { location.href = '/auth/google?next=/admin/'; throw new Error('auth'); }
     const data = await res.json().catch(() => ({}));
+    if (res.status === 401 || (res.status === 403 && data.error !== 'no_permission')) { location.href = '/auth/google?next=/admin/'; throw new Error('auth'); }
     if (!res.ok) throw new Error(data.message || `Error ${res.status}`);
     return data;
   }
@@ -38,15 +38,16 @@
       $('#dlgTitle').textContent = title;
       $('#dlgOk').textContent = okText;
       $('#dlgBody').innerHTML = fields.map((f) => f.type === 'textarea'
-        ? `<label>${esc(f.label)}<textarea name="${f.name}" rows="3">${esc(f.value || '')}</textarea></label>`
+        ? `<label>${esc(f.label)}<textarea name="${f.name}" rows="${f.rows || 3}" ${f.required ? `required minlength="${f.minlength || 1}"` : ''} ${f.placeholder ? `placeholder="${esc(f.placeholder)}"` : ''}>${esc(f.value || '')}</textarea></label>`
         : f.type === 'note' ? `<p>${esc(f.label)}</p>`
+          : f.type === 'select' ? `<label>${esc(f.label)}<select name="${f.name}" ${f.required ? 'required' : ''}><option value="">Choose…</option>${Object.entries(f.options).map(([v, l]) => `<option value="${esc(v)}"${v === f.value ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`
           : `<label>${esc(f.label)}<input name="${f.name}" type="${f.type || 'text'}" value="${esc(f.value ?? '')}" ${f.min !== undefined ? `min="${f.min}"` : ''} ${f.type === 'number' ? 'step="any"' : ''}></label>`).join('');
       // Resolve on the submit itself (synchronous); the dialog's "close" event is not delivered in every view.
       let settled = false;
       const done = (ok) => {
         if (settled) return; settled = true;
         if (!ok) return resolve(null);
-        const out = {}; $$('input,textarea', dlg).forEach((i) => { out[i.name] = i.value; }); resolve(out);
+        const out = {}; $$('input,textarea,select', dlg).forEach((i) => { out[i.name] = i.value; }); resolve(out);
       };
       $('#dialogForm').onsubmit = (e) => done(!!e.submitter && e.submitter.value === 'ok');
       dlg.oncancel = () => done(false);
@@ -62,7 +63,7 @@
     $$('.tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === name)));
     $$('.tab').forEach((s) => { s.hidden = s.id !== `tab-${name}`; });
     if (name !== 'map' && window.MapEditor) window.MapEditor.hide();
-    ({ map: () => window.MapEditor && window.MapEditor.show(), stats: loadStats, history: loadHistory, users: loadUsers, settings: loadSettings, pcs: renderPcTable, audit: loadAudit, displays: () => window.Displays && window.Displays.show() })[name]?.();
+    ({ map: () => window.MapEditor && window.MapEditor.show(), stats: loadStats, history: loadHistory, users: loadUsers, settings: loadSettings, pcs: renderPcTable, audit: loadAudit, reports: loadReports, staff: loadStaff, displays: () => window.Displays && window.Displays.show() })[name]?.();
     try { localStorage.setItem('lpc-tab', name); } catch { /* ignore */ }
   }
   $$('.tabs button').forEach((b) => { b.onclick = () => showTab(b.dataset.tab); });
@@ -86,6 +87,7 @@
     } catch { /* no audio */ }
   }
   function deviceAlert(a) {
+    if (a.category === 'report') { toast(`⚑ ${a.title}: ${a.text}`, true); beep(); refreshReportBadge(); if (!$('#tab-reports').hidden) loadReports(); return; }
     if (a.category === 'account') {
       toast(a.type === 'extra_account' ? '⚠ ' + a.pcName + ': extra account "' + a.account + '" (not the guest or admin)' : '⚠ ' + a.pcName + ': ' + (a.label || a.type) + ' – ' + a.account + ', by ' + a.by + (a.action ? ' (' + a.action + ')' : ''), true);
       beep();
@@ -521,7 +523,7 @@
       : `<span class="tag reserved">${u.daily_max_sessions !== null ? `${u.daily_max_sessions}/day` : ''}${u.daily_max_sessions !== null && u.daily_limit_minutes !== null ? ' · ' : ''}${u.daily_limit_minutes !== null ? `${u.daily_limit_minutes} min` : ''}</span>`);
     $('#utable tbody').innerHTML = rows.map((u) => `<tr data-user="${u.id}"><td>${esc(u.name)} <span class="muted">${esc(u.email)}</span>${u.banned ? ` <span class="tag disabled" title="${esc(u.ban_reason)}">blocked</span>` : ''}</td>
       <td>${u.total_sessions}</td><td>${u.sessions_today}</td><td>${u.no_shows}</td><td>${lim(u)}</td><td>${dt(u.last_login)}</td>
-      <td>${u.banned ? `<button class="btn secondary small" data-unban="${u.id}">Unblock</button>` : `<button class="btn danger small" data-ban="${u.id}" data-email="${esc(u.email)}">Block</button>`}</td></tr>`).join('')
+      <td>${u.banned ? (isSuper() ? `<button class="btn secondary small" data-unban="${u.id}">Unblock</button>` : '') : `<button class="btn ${isSuper() ? 'danger' : 'secondary'} small" data-ban="${u.id}" data-email="${esc(u.email)}">${isSuper() ? 'Block…' : 'Report…'}</button>`}</td></tr>`).join('')
       || '<tr><td colspan="7" class="muted">No patrons yet.</td></tr>';
   }
   $('#ugo').onclick = loadUsers;
@@ -529,10 +531,7 @@
   $('#utable').onclick = async (e) => {
     const ban = e.target.closest('[data-ban]'); const unban = e.target.closest('[data-unban]');
     if (!ban && !unban) { const row = e.target.closest('[data-user]'); if (row) openUserDrawer(Number(row.dataset.user)); return; }
-    if (ban) {
-      const r = await ask(`Block ${ban.dataset.email}`, [{ type: 'note', label: 'They can no longer book PCs. Any current session ends.' }, { name: 'reason', label: 'Reason (internal)' }], 'Block');
-      if (r) act(async () => { await api('POST', `/api/admin/users/${ban.dataset.ban}/ban`, r); loadUsers(); }, 'Patron blocked');
-    }
+    if (ban) await blockOrReport(Number(ban.dataset.ban), ban.dataset.email, loadUsers);
     if (unban) act(async () => { await api('POST', `/api/admin/users/${unban.dataset.unban}/unban`); loadUsers(); }, 'Patron unblocked');
   };
 
@@ -574,9 +573,9 @@
       <div class="actions" style="margin-top:8px">
         <button class="btn small" data-a="u-limits">Save limits</button>
         ${L.custom ? '<button class="btn secondary small" data-a="u-reset">Use library defaults</button>' : ''}
-        ${u.banned ? '<button class="btn secondary small" data-a="u-unban">Unblock</button>' : '<button class="btn danger small" data-a="u-ban">Block…</button>'}
+        ${u.banned ? (isSuper() ? '<button class="btn secondary small" data-a="u-unban">Unblock</button>' : '') : (isSuper() ? '<button class="btn danger small" data-a="u-ban">Block…</button>' : '<button class="btn secondary small" data-a="u-ban">Report to a super admin…</button>')}
         <a class="btn secondary small" href="/api/admin/export/sessions.csv?q=${encodeURIComponent(u.email)}">History CSV</a>
-        ${u.banned ? '' : '<button class="btn danger small" data-a="u-delete">Delete data…</button>'}
+        ${u.banned || !isSuper() ? '' : '<button class="btn danger small" data-a="u-delete">Delete data…</button>'}
       </div>
 `;
   }
@@ -591,11 +590,7 @@
         return act(async () => { await api('PUT', `/api/admin/users/${id}/limits`, { dailyMaxSessions: val(f.dailyMaxSessions), dailyLimitMinutes: val(f.dailyLimitMinutes) }); await refresh(); }, 'Limits saved');
       }
       case 'u-reset': return act(async () => { await api('PUT', `/api/admin/users/${id}/limits`, { dailyMaxSessions: null, dailyLimitMinutes: null }); await refresh(); }, 'Back to library defaults');
-      case 'u-ban': {
-        const r = await ask('Block this patron', [{ type: 'note', label: 'They can no longer book PCs. Any current session ends.' }, { name: 'reason', label: 'Reason (internal)' }], 'Block');
-        if (r) act(async () => { await api('POST', `/api/admin/users/${id}/ban`, r); await refresh(); }, 'Patron blocked');
-        return;
-      }
+      case 'u-ban': return blockOrReport(id, 'this patron', refresh);
       case 'u-unban': return act(async () => { await api('POST', `/api/admin/users/${id}/unban`); await refresh(); }, 'Patron unblocked');
       case 'u-delete':
         if (!confirm('Delete this patron\'s data (privacy request)? Their email and name are deleted, any session or reservation ends, and their history stays only as anonymous numbers. This cannot be undone.')) return;
@@ -909,7 +904,132 @@
 
   // ------------------------------------------------------------ boot
   api('GET', '/api/admin/snapshot').then((s) => { snap = s; snapAt = Date.now(); applyFloorView(); publishSnap(); }).catch(() => {});
+  // ------------------------------------------------------------ roles: super admin / admin
+  // Super admins can do everything. Admins only what a super admin ticked (Staff tab); the server checks every
+  // request, the page only hides what they can't use.
+  let ME = { role: 'superadmin', permissions: [], allPermissions: {}, reasons: {} };
+  const isSuper = () => ME.role === 'superadmin';
+  const may = (perm) => isSuper() || ME.permissions.includes(perm);
+  function applyRole() {
+    document.body.classList.toggle('is-super', isSuper());
+    document.body.classList.toggle('is-admin', !isSuper());
+    for (const p of Object.keys(ME.allPermissions)) document.body.classList.toggle(`no-${p.replace('.', '-')}`, !may(p));
+    const hideTab = (name, hide) => { const b = $(`.tabs button[data-tab="${name}"]`); if (b) b.hidden = hide; };
+    hideTab('staff', !isSuper());
+    hideTab('settings', !may('settings'));
+    hideTab('audit', !may('audit'));
+    hideTab('displays', !may('displays'));
+    const pill = $('#rolePill');
+    pill.hidden = false;
+    pill.textContent = isSuper() ? 'Super admin' : 'Admin';
+    pill.title = isSuper() ? 'You can do everything.' : `Allowed: ${ME.permissions.map((p) => ME.allPermissions[p]).join('; ') || 'looking only'}`;
+    const cur = $('.tabs button[aria-selected="true"]');
+    if (cur && cur.hidden) showTab('floor');
+    refreshReportBadge();
+  }
+  async function loadMe() {
+    try { ME = await api('GET', '/api/admin/me'); } catch { return; }
+    applyRole();
+  }
+
+  /** Super admin: block with a reason and a written report. Admin: send a report to the super admins. */
+  async function blockOrReport(userId, label, done) {
+    if (isSuper()) {
+      const r = await ask(`Block ${label}`, [
+        { type: 'note', label: 'They can no longer book PCs, and any current session ends. The report is kept with the block.' },
+        { type: 'select', name: 'reason', label: 'Why', options: ME.reasons, required: true },
+        { type: 'textarea', name: 'report', label: 'Report: what happened, when and where', rows: 5, required: true, minlength: 10, placeholder: 'e.g. Tried to open the PC case at PC A-12 on Monday around 15:00. Asked to stop twice.' },
+      ], 'Block');
+      if (r) act(async () => { await api('POST', `/api/admin/users/${userId}/ban`, r); if (done) await done(); }, 'Patron blocked');
+    } else {
+      const r = await ask(`Report ${label} to a super admin`, [
+        { type: 'note', label: "You can't block patrons yourself. A super admin reads your report and decides whether to block." },
+        { type: 'select', name: 'reason', label: 'Why', options: ME.reasons, required: true },
+        { type: 'textarea', name: 'text', label: 'Report: what happened, when and where', rows: 5, required: true, minlength: 10, placeholder: 'e.g. Tried to open the PC case at PC A-12 on Monday around 15:00. Asked to stop twice.' },
+      ], 'Send report');
+      if (r) act(async () => { await api('POST', `/api/admin/users/${userId}/report`, r); if (done) await done(); }, 'Report sent to the super admins');
+    }
+  }
+
+  // ------------------------------------------------------------ reports tab
+  async function refreshReportBadge() {
+    const b = $('#reportBadge');
+    if (!isSuper()) { b.hidden = true; return; }
+    try {
+      const d = await api('GET', '/api/admin/reports?status=open');
+      b.textContent = d.reports.length; b.hidden = !d.reports.length;
+    } catch { /* next time */ }
+  }
+  const STATUS_LABEL = { open: 'Waiting', blocked: 'Blocked', dismissed: 'Dismissed' };
+  async function loadReports() {
+    $('#rhelp').textContent = isSuper()
+      ? 'Reports from admins about patrons. Block (the patron can no longer book PCs) or dismiss each one. Every decision is written to the Activity log.'
+      : 'Your reports about patrons, and what a super admin decided.';
+    let d;
+    try { d = await api('GET', `/api/admin/reports?status=${encodeURIComponent($('#rstatus').value)}`); } catch (e) { toast(e.message, true); return; }
+    $('#rtable tbody').innerHTML = d.reports.map((r) => `<tr>
+      <td>${dt(r.createdAt)}</td>
+      <td>${r.userEmail ? `<button class="linkbtn" data-openuser="${r.userId}">${esc(r.userName || r.userEmail)}</button><br><span class="muted small">${esc(r.userEmail)}</span>` : '<span class="muted">deleted patron</span>'}</td>
+      <td>${esc(r.reasonLabel)}</td>
+      <td class="report-text">${esc(r.text)}</td>
+      <td>${esc(r.author)}</td>
+      <td><span class="tag ${r.status === 'blocked' ? 'disabled' : r.status === 'open' ? 'reserved' : ''}">${STATUS_LABEL[r.status] || esc(r.status)}</span>${r.decidedBy ? `<br><span class="muted small">${esc(r.decidedBy)}, ${dt(r.decidedAt)}</span>` : ''}${r.decisionNote ? `<br><span class="small">${esc(r.decisionNote)}</span>` : ''}</td>
+      <td>${isSuper() && r.status === 'open' ? `<button class="btn danger small" data-rblock="${r.id}">Block</button> <button class="btn secondary small" data-rdismiss="${r.id}">Dismiss</button>` : ''}</td></tr>`).join('')
+      || `<tr><td colspan="7" class="muted">${$('#rstatus').value === 'open' ? 'No reports waiting.' : 'No reports.'}</td></tr>`;
+  }
+  $('#rstatus').onchange = loadReports;
+  $('#rtable').onclick = async (e) => {
+    const b = e.target.closest('[data-rblock]'); const x = e.target.closest('[data-rdismiss]');
+    if (b) {
+      const r = await ask('Block this patron', [{ type: 'note', label: "They can no longer book PCs, and any current session ends. The admin's report is kept with the block." }, { type: 'textarea', name: 'note', label: 'Your note (optional)' }], 'Block');
+      if (r) act(async () => { await api('POST', `/api/admin/reports/${b.dataset.rblock}/block`, r); await loadReports(); refreshReportBadge(); }, 'Patron blocked');
+    }
+    if (x) {
+      const r = await ask('Dismiss this report', [{ type: 'note', label: 'The patron is not blocked. The admin who wrote the report sees your decision.' }, { type: 'textarea', name: 'note', label: 'Why (optional)' }], 'Dismiss');
+      if (r) act(async () => { await api('POST', `/api/admin/reports/${x.dataset.rdismiss}/dismiss`, r); await loadReports(); refreshReportBadge(); }, 'Report dismissed');
+    }
+  };
+
+  // ------------------------------------------------------------ staff tab (super admins)
+  async function loadStaff() {
+    let d;
+    try { d = await api('GET', '/api/admin/staff'); } catch (e) { toast(e.message, true); return; }
+    const perms = ME.allPermissions;
+    const fixed = d.fixed.map((e) => `<div class="staff-row"><div><strong>${esc(e)}</strong> <span class="tag in_use">Super admin</span><br><span class="muted small">Set in the server settings (ADMIN_EMAILS), can only be changed there.</span></div></div>`).join('');
+    const rows = d.staff.map((s) => `<form class="staff-row" data-staff="${esc(s.email)}">
+      <div><strong>${esc(s.email)}</strong>${s.email === ME.email ? ' <span class="muted">(you)</span>' : ''}<br><span class="muted small">added by ${esc(s.addedBy)}, ${dt(s.createdAt)}</span></div>
+      <label>Role <select name="role"><option value="admin"${s.role === 'admin' ? ' selected' : ''}>Admin</option><option value="superadmin"${s.role === 'superadmin' ? ' selected' : ''}>Super admin</option></select></label>
+      <fieldset class="perms" ${s.role === 'superadmin' ? 'hidden' : ''}><legend>Allowed</legend>${Object.entries(perms).map(([k, l]) => `<label class="check"><input type="checkbox" name="perm" value="${k}"${s.permissions.includes(k) ? ' checked' : ''}> ${esc(l)}</label>`).join('')}</fieldset>
+      <div class="actions"><button class="btn small">Save</button><button type="button" class="btn danger small" data-remove="${esc(s.email)}">Remove</button></div>
+    </form>`).join('');
+    $('#staffList').innerHTML = fixed + (rows || '<p class="muted">No other staff yet. Add a Google account above.</p>');
+  }
+  $('#staffAdd').onsubmit = (e) => {
+    e.preventDefault();
+    const f = e.target;
+    act(async () => { await api('PUT', '/api/admin/staff', { email: f.email.value, role: f.role.value, permissions: [] }); f.reset(); await loadStaff(); }, 'Added. Tick what this admin may do, then Save.');
+  };
+  $('#staffList').addEventListener('change', (e) => {
+    if (e.target.name === 'role') { const fs = e.target.closest('form').querySelector('.perms'); if (fs) fs.hidden = e.target.value === 'superadmin'; }
+  });
+  $('#staffList').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const permissions = [...f.querySelectorAll('input[name="perm"]:checked')].map((i) => i.value);
+    act(async () => { await api('PUT', '/api/admin/staff', { email: f.dataset.staff, role: f.role.value, permissions }); await loadStaff(); }, 'Saved');
+  });
+  $('#staffList').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-remove]');
+    if (!b) return;
+    const r = await ask(`Remove ${b.dataset.remove}`, [{ type: 'note', label: 'They lose access to the dashboard at once.' }], 'Remove');
+    if (r) act(async () => { await api('DELETE', `/api/admin/staff/${encodeURIComponent(b.dataset.remove)}`); await loadStaff(); }, 'Removed');
+  });
+
   connect();
-  let initial = 'floor'; try { initial = localStorage.getItem('lpc-tab') || 'floor'; } catch { /* ignore */ }
-  showTab($(`.tabs button[data-tab="${initial}"]`) ? initial : 'floor');
+  // Restore the last tab once the role is known (an admin may not have that tab).
+  loadMe().finally(() => {
+    let initial = 'floor'; try { initial = localStorage.getItem('lpc-tab') || 'floor'; } catch { /* ignore */ }
+    const btn = $(`.tabs button[data-tab="${initial}"]`);
+    showTab(btn && !btn.hidden ? initial : 'floor');
+  });
 })();

@@ -56,10 +56,27 @@ function createAuth({ config, library, db }) {
     return row ? library.getUser(row.user_id) : null;
   }
 
-  function isAdmin(user) {
-    if (!user) return false;
-    if (config.adminEmails.includes(String(user.email).toLowerCase())) return true;
-    return config.devLogin && config.adminEmails.length === 0; // local testing convenience
+  /**
+   * Staff role: { role: 'superadmin' | 'admin', permissions: [...] } or null for patrons.
+   * ADMIN_EMAILS (server settings) are always super admins; others are added in the dashboard (Staff tab).
+   */
+  function roleOf(user) {
+    if (!user || !user.email) return null;
+    const email = String(user.email).toLowerCase();
+    if (config.adminEmails.includes(email)) return { role: 'superadmin', permissions: [], fixed: true };
+    const m = library.staffMember && library.staffMember(email);
+    if (m) return { role: m.role, permissions: m.role === 'superadmin' ? [] : m.permissions };
+    if (config.devLogin && config.adminEmails.length === 0) return { role: 'superadmin', permissions: [], fixed: true }; // local testing convenience
+    return null;
+  }
+  function isAdmin(user) { return !!roleOf(user); }
+  function isSuper(user) { const r = roleOf(user); return !!r && r.role === 'superadmin'; }
+  /** May this staff member do it? Super admins may do everything. */
+  function can(user, perm) {
+    const r = roleOf(user);
+    if (!r) return false;
+    if (r.role === 'superadmin') return true;
+    return perm !== 'superadmin' && r.permissions.includes(perm);
   }
 
   /** Attach req.user. Pages redirect to sign-in, APIs get 401. */
@@ -166,7 +183,7 @@ function createAuth({ config, library, db }) {
     res.redirect('/');
   });
 
-  return { router, requireUser, requireAdmin, userFromReq, isAdmin };
+  return { router, requireUser, requireAdmin, userFromReq, isAdmin, isSuper, roleOf, can };
 }
 
 function esc(s) {

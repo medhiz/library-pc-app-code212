@@ -24,8 +24,10 @@
       <button role="tab" data-tab="settings">Settings</button>
       <button role="tab" data-tab="pcs">PCs<span class="badge" id="pendingBadge" hidden></span></button>
       <button role="tab" data-tab="audit">Activity</button>
+      <button role="tab" data-tab="reports">Reports<span class="badge" id="reportBadge" hidden></span></button>
+      <button role="tab" data-tab="staff" hidden>Staff</button>
     </nav>
-    <div class="me"><a href="poster.html" target="_blank">Entrance poster</a><a href="/kiosk" target="_blank">Kiosk</a><a href="/auth/logout">Sign out</a></div>
+    <div class="me"><span class="role-pill" id="rolePill" hidden></span><a href="poster.html" target="_blank">Entrance poster</a><a href="/kiosk" target="_blank">Kiosk</a><a href="/auth/logout">Sign out</a></div>
   </header>
 
   <main>
@@ -352,6 +354,29 @@
       <div class="toolbar"><a class="btn secondary" href="/api/admin/export/audit.csv">Export CSV</a></div>
       <div class="tablewrap"><table id="atable"><thead><tr><th>Time</th><th>Who</th><th>Action</th><th>Detail</th></tr></thead><tbody></tbody></table></div>
     </section>
+
+    <!-- REPORTS about patrons: admins write them, super admins decide -->
+    <section id="tab-reports" class="tab" hidden>
+      <div class="toolbar">
+        <select id="rstatus"><option value="open">Waiting for a decision</option><option value="">All</option><option value="blocked">Blocked</option><option value="dismissed">Dismissed</option></select>
+      </div>
+      <p class="muted" id="rhelp"></p>
+      <div class="tablewrap"><table id="rtable"><thead><tr><th>When</th><th>Patron</th><th>Why</th><th>Report</th><th>By</th><th>Decision</th><th></th></tr></thead><tbody></tbody></table></div>
+    </section>
+
+    <!-- STAFF (super admins only) -->
+    <section id="tab-staff" class="tab" hidden>
+      <div class="panel">
+        <h2>Super admins and admins</h2>
+        <p class="muted">Staff sign in with their Google account. <strong>Super admins</strong> can do everything: block patrons, delete patron data and manage staff. <strong>Admins</strong> can look at the dashboard and do only the things you tick for them. They can't block anyone: they write a report, and a super admin decides.</p>
+        <form class="toolbar" id="staffAdd">
+          <input name="email" type="email" placeholder="Google account, e.g. name@gmail.com" required>
+          <select name="role"><option value="admin">Admin</option><option value="superadmin">Super admin</option></select>
+          <button class="btn">Add</button>
+        </form>
+        <div id="staffList"></div>
+      </div>
+    </section>
   </main>
 
   <!-- PC drawer -->
@@ -361,7 +386,7 @@
   </aside>
   <div class="drawer-backdrop" id="drawerBackdrop"></div>
 
-  <dialog id="dialog"><form method="dialog" id="dialogForm"><h3 id="dlgTitle"></h3><div id="dlgBody"></div><div class="dlg-actions"><button value="cancel" class="btn secondary">Cancel</button><button value="ok" class="btn" id="dlgOk">OK</button></div></form></dialog>
+  <dialog id="dialog"><form method="dialog" id="dialogForm"><h3 id="dlgTitle"></h3><div id="dlgBody"></div><div class="dlg-actions"><button value="cancel" class="btn secondary" formnovalidate>Cancel</button><button value="ok" class="btn" id="dlgOk">OK</button></div></form></dialog>
   <!-- Live screen viewer -->
   <section class="rv" id="rv" hidden aria-label="Live screen">
     <header class="rv-head">

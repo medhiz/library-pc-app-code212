@@ -27,7 +27,7 @@ async function login(email) {
   const cookie = res.headers.get('set-cookie').split(';')[0];
   return async (method, path, body) => {
     const r = await fetch(`${base}${path}`, { method, headers: { cookie, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
-    return { status: r.status, body: await r.json() };
+    return { status: r.status, body: await r.json().catch(() => ({})) };
   };
 }
 
@@ -351,7 +351,8 @@ test('blocked patrons and daily minute limits', async () => {
   const admin = await login('admin@library.org');
   const mallory = await login('mallory@gmail.com');
   const id = (await srv.db.one("SELECT id FROM users WHERE email = 'mallory@gmail.com'")).id;
-  await admin('POST', `/api/admin/users/${id}/ban`, { reason: 'test' });
+  assert.equal((await admin('POST', `/api/admin/users/${id}/ban`, { reason: 'test' })).status, 400, 'a block needs a reason and a report');
+  assert.equal((await admin('POST', `/api/admin/users/${id}/ban`, { reason: 'misuse', report: 'Tried to install software on PC 3 several times.' })).status, 200);
   assert.equal((await mallory('POST', '/api/reserve')).status, 403);
   await admin('POST', `/api/admin/users/${id}/unban`);
 
@@ -671,7 +672,7 @@ test('privacy notice page shows the current retention period', async () => {
   await admin('PUT', '/api/admin/settings', { historyDays: 365 });
 });
 
-test('privacy: a patron deletes their own data; staff can too; history stays anonymous', async () => {
+test('privacy: no self-delete on the phone; a super admin deletes the patron data; history stays anonymous', async () => {
   const admin = await login('admin@library.org');
   const gone = await login('forgetme@gmail.com');
   const { pc } = await startSessionFor(gone);
@@ -679,7 +680,8 @@ test('privacy: a patron deletes their own data; staff can too; history stays ano
   await until(async () => !(await srv.library.openSessionForPc(pc.cfg.pcId)));
   const uid = (await srv.db.one("SELECT id FROM users WHERE email = 'forgetme@gmail.com'")).id;
   const sessionsBefore = (await srv.db.one('SELECT COUNT(*) n FROM sessions')).n;
-  assert.equal((await gone('POST', '/api/me/delete')).status, 200);
+  assert.equal((await gone('POST', '/api/me/delete')).status, 404, 'no self-delete');
+  assert.equal((await admin('DELETE', `/api/admin/users/${uid}`)).status, 200);
   assert.equal(await srv.db.one("SELECT id FROM users WHERE email = 'forgetme@gmail.com'"), null);
   assert.equal((await srv.db.one('SELECT COUNT(*) n FROM sessions')).n, sessionsBefore, 'sessions kept as anonymous statistics');
   assert.equal((await srv.db.one('SELECT COUNT(*) n FROM sessions WHERE user_id = ?', [uid])).n, 0);
@@ -1357,4 +1359,51 @@ test('accounts: changes reported with who did it, extra accounts flagged, manage
   await admin('PUT', '/api/admin/settings', { manageAdminPassword: false });
   assert.equal((await admin('POST', `/api/admin/pcs/${pc.cfg.pcId}/admin-password/rotate`)).status, 400, 'only when managed');
   ws.close();
+});
+
+test('roles: admins do only what a super admin allowed; only super admins block (with reason + report), admins report', async () => {
+  const sup = await login('admin@library.org'); // ADMIN_EMAILS = super admin
+  const adm = await login('helper@library.org');
+  const pat = await login('trouble@gmail.com');
+  await pat('GET', '/api/me');
+  const pid = (await srv.db.one("SELECT id FROM users WHERE email = 'trouble@gmail.com'")).id;
+  assert.equal((await adm('GET', '/api/admin/snapshot')).status, 403, 'not staff yet');
+
+  // Super admin adds an admin who may only control PCs.
+  assert.equal((await sup('PUT', '/api/admin/staff', { email: 'Helper@Library.org', role: 'admin', permissions: ['pcs.control', 'nonsense'] })).status, 200);
+  const me = await adm('GET', '/api/admin/me');
+  assert.equal(me.body.role, 'admin');
+  assert.deepEqual(me.body.permissions, ['pcs.control']);
+  assert.equal((await adm('GET', '/api/admin/snapshot')).status, 200, 'staff may look');
+  assert.equal((await adm('PUT', '/api/admin/settings', { historyDays: 1 })).status, 403);
+  assert.equal((await adm('POST', '/api/admin/pcs/create', { count: 1, zone: 'X' })).status, 403);
+  assert.equal((await adm('GET', '/api/admin/audit')).status, 403);
+  assert.equal((await adm('GET', '/api/admin/staff')).status, 403);
+  assert.equal((await adm('POST', '/api/admin/bulk', { action: 'message', text: 'hi', pcIds: ['PC-001'] })).status, 200, 'allowed: control PCs');
+  assert.equal((await adm('POST', '/api/admin/bulk', { action: 'revoke-token', pcIds: ['PC-001'] })).status, 403);
+  // Admin can't block, can't delete patron data, can't change staff.
+  assert.equal((await adm('POST', `/api/admin/users/${pid}/ban`, { reason: 'misuse', report: 'Kicked the printer twice today.' })).status, 403);
+  assert.equal((await adm('DELETE', `/api/admin/users/${pid}`)).status, 403);
+  assert.equal((await adm('PUT', '/api/admin/staff', { email: 'x@library.org', role: 'superadmin' })).status, 403);
+
+  // Admin writes a report; it needs a reason and text. Super admins decide.
+  assert.equal((await adm('POST', `/api/admin/users/${pid}/report`, { reason: 'damage', text: 'short' })).status, 400);
+  const rep = await adm('POST', `/api/admin/users/${pid}/report`, { reason: 'damage', text: 'Kicked the printer twice today, near PC 12, around 15:00.' });
+  assert.equal(rep.status, 200);
+  assert.equal((await adm('GET', '/api/admin/reports')).body.reports.length, 1, 'admins see their own reports');
+  assert.equal((await adm('POST', `/api/admin/reports/${rep.body.id}/block`, {})).status, 403);
+  const all = await sup('GET', '/api/admin/reports?status=open');
+  assert.equal(all.body.super, true);
+  assert.ok(all.body.reports.some((x) => x.id === rep.body.id && x.reasonLabel === 'Damage to equipment' && x.author === 'helper@library.org'));
+  assert.equal((await sup('POST', `/api/admin/reports/${rep.body.id}/block`, { note: 'Confirmed by the desk.' })).status, 200);
+  assert.equal((await srv.db.one('SELECT banned, ban_reason FROM users WHERE id = ?', [pid])).banned, 1);
+  assert.equal((await pat('POST', '/api/reserve')).status, 403, 'blocked');
+  const decided = (await adm('GET', '/api/admin/reports')).body.reports[0];
+  assert.equal(decided.status, 'blocked'); assert.equal(decided.decidedBy, 'admin@library.org');
+  assert.ok((await srv.db.all("SELECT action FROM audit WHERE action IN ('report.create', 'user.ban', 'staff.add')")).length >= 3);
+  await sup('POST', `/api/admin/users/${pid}/unban`);
+
+  // Removing the admin signs them out of the dashboard at once.
+  assert.equal((await sup('DELETE', '/api/admin/staff/helper@library.org')).status, 200);
+  assert.equal((await adm('GET', '/api/admin/snapshot')).status, 401);
 });

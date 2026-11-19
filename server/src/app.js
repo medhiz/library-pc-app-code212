@@ -7,6 +7,7 @@ const express = require('express');
 const QRCode = require('qrcode');
 const { open } = require('./db');
 const { Library, AppError } = require('./library');
+const { PERMISSIONS, REASONS } = require('./library-staff');
 const { createAuth } = require('./auth');
 const { createRealtime } = require('./realtime');
 const { createPush } = require('./push');
@@ -220,12 +221,8 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
     const r = await library.extendForUser(req.user.id);
     res.json({ extendedMinutes: r.minutes, ...await library.userStatusView(req.user.id) });
   }));
-  // Privacy: a patron deletes their own account and data, then is signed out.
-  me.post('/me/delete', h(async (req, res) => {
-    await library.deleteUser(req.user.id, req.user.email);
-    res.append('Set-Cookie', 'lpc_sid=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
-    res.json({ ok: true });
-  }));
+  // Patron data is deleted by a super admin (Patrons → Delete data), or automatically after the account is unused for the
+  // kept period. There is no self-delete button on the phone.
   me.get('/me/map', h(async (req, res) => res.json(await library.userMap(req.user.id))));
   me.post('/me/leave-queue', h(async (req, res) => { await library.leaveQueue(req.user.id); res.json(await library.userStatusView(req.user.id)); }));
   me.get('/push/key', (req, res) => res.json({ publicKey: push.publicKey }));
@@ -241,6 +238,61 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
 
   const admin = express.Router();
   admin.use(auth.requireAdmin);
+  // Roles: super admins may do everything; admins only what a super admin allowed (Staff tab). Viewing is open
+  // to all staff except the GET routes listed. A change that matches no rule needs a super admin.
+  const BULK_PERM = { 'revoke-token': 'pcs.manage' };
+  const RULES = [
+    ['GET', /^\/sessions\/[^/]+\/activity$/, 'activity'],
+    ['GET', /^\/pcs\/[^/]+\/admin-password$/, 'passwords'],
+    ['GET', /^\/(export\/|history\.csv)/, 'exports'],
+    ['GET', /^\/audit$/, 'audit'],
+    ['GET', /^\/staff$/, 'superadmin'],
+    ['GET', /^\/(enrollment-codes|setup\/[^/]+)$/, 'pcs.manage'],
+    ['GET', /./, null], // everything else: any staff member may look
+    ['*', /^\/users\/[^/]+\/report$/, null], // any staff member may write a report
+    ['*', /^\/(users\/[^/]+\/(ban|unban)|users\/[^/]+$|staff|reports\/[^/]+\/(block|dismiss))/, 'superadmin'],
+    ['PUT', /^\/settings$/, 'settings'],
+    ['*', /^\/pcs\/[^/]+\/admin-password\/rotate$/, 'passwords'],
+    ['*', /^\/(pcs$|pcs\/(create|count)$|pcs\/[^/]+$|pcs\/[^/]+\/(token|devices|devices\/scan)$|enrollment-codes|devices\/requests|setup\/)/, 'pcs.manage'],
+    ['*', /^\/layouts/, 'map'],
+    ['*', /^\/(display-settings|screens|assets)/, 'displays'],
+    ['*', /^\/(users\/[^/]+\/limits|queue\/)/, 'patrons'],
+    ['*', /^\/(pcs\/[^/]+\/[a-z-]+(\/end)?|broadcast)$/, 'pcs.control'],
+  ];
+  function permissionFor(req) {
+    if (req.method === 'POST' && req.path === '/bulk') return BULK_PERM[req.body && req.body.action] || 'pcs.control';
+    for (const [m, re, perm] of RULES) if ((m === '*' || m === req.method) && re.test(req.path)) return perm;
+    return req.method === 'GET' ? null : 'superadmin';
+  }
+  admin.use((req, res, next) => {
+    const perm = permissionFor(req);
+    if (!perm || auth.can(req.user, perm)) return next();
+    res.status(403).json({ error: 'no_permission', permission: perm, message: perm === 'superadmin' ? 'Only a super admin can do this.' : 'A super admin has not allowed you to do this.' });
+  });
+  admin.get('/me', (req, res) => {
+    const r = auth.roleOf(req.user);
+    res.json({ email: req.user.email, name: req.user.name, role: r.role, fixed: !!r.fixed, permissions: r.role === 'superadmin' ? Object.keys(PERMISSIONS) : r.permissions, allPermissions: PERMISSIONS, reasons: REASONS });
+  });
+  // Staff (super admins only, see the rules above)
+  admin.get('/staff', h(async (req, res) => res.json({ fixed: config.adminEmails, staff: await library.staffList() })));
+  admin.put('/staff', h(async (req, res) => {
+    if (config.adminEmails.includes(String(req.body.email || '').toLowerCase())) throw new AppError('bad_request', 'This super admin is set in the server settings (ADMIN_EMAILS) and can only be changed there.');
+    res.json(await library.saveStaff(req.body, actor(req)));
+  }));
+  admin.delete('/staff/:email', h(async (req, res) => { await library.removeStaff(req.params.email, actor(req)); res.json({ ok: true }); }));
+  // Reports about patrons: every staff member may write one; super admins see all and decide.
+  admin.get('/reports', h(async (req, res) => res.json({
+    super: auth.isSuper(req.user),
+    reports: await library.reports({ status: String(req.query.status || ''), userId: req.query.userId || null, author: auth.isSuper(req.user) ? null : req.user.email }),
+  })));
+  admin.post('/users/:id/report', h(async (req, res) => res.json(await library.createReport(Number(req.params.id), req.body, actor(req)))));
+  admin.post('/reports/:id/block', h(async (req, res) => {
+    const r = (await library.reports({ limit: 1000 })).find((x) => String(x.id) === String(req.params.id));
+    if (!r) throw new AppError('not_found', 'Unknown report');
+    await library.blockUser(r.userId, { reason: req.body.reason, text: req.body.note, reportId: r.id }, actor(req));
+    res.json({ ok: true });
+  }));
+  admin.post('/reports/:id/dismiss', h(async (req, res) => { await library.dismissReport(Number(req.params.id), req.body.note, actor(req)); res.json({ ok: true }); }));
   admin.get('/snapshot', h(async (req, res) => res.json(await library.snapshot())));
   admin.get('/settings', (req, res) => res.json(library.settings()));
   admin.put('/settings', h(async (req, res) => res.json(await library.updateSettings(req.body, actor(req)))));
@@ -385,7 +437,7 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
   admin.delete('/queue/:id',h(async (req, res) => { await library.removeFromQueue(Number(req.params.id), actor(req)); res.json({ ok: true }); }));
 
   admin.get('/users', h(async (req, res) => res.json(await library.users({ q: String(req.query.q || '') }))));
-  admin.post('/users/:id/ban', h(async (req, res) => { await library.setBanned(Number(req.params.id), true, req.body.reason, actor(req)); res.json({ ok: true }); }));
+  admin.post('/users/:id/ban', h(async (req, res) => { await library.blockUser(Number(req.params.id), { reason: req.body.reason, text: req.body.report }, actor(req)); res.json({ ok: true }); })); // reason + written report
   admin.post('/users/:id/unban', h(async (req, res) => { await library.setBanned(Number(req.params.id), false, '', actor(req)); res.json({ ok: true }); }));
 
   const histQuery = (req) => ({

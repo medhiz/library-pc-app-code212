@@ -391,3 +391,25 @@ button.pc.has-alert { animation: alertglow 1.6s ease-in-out infinite alternate; 
 
 .pwbox { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--surface-2); border: 1px dashed var(--line-strong); border-radius: 10px; padding: 10px 12px; margin: 6px 0; }
 .pwbox code { font: 700 16px/1.2 ui-monospace, 'Cascadia Mono', Consolas, monospace; letter-spacing: .04em; user-select: all; }
+
+/* ---------- roles: super admin / admin ---------- */
+.role-pill { align-self: center; padding: 2px 10px; border-radius: 99px; font-size: 11.5px; font-weight: 700; background: rgba(242, 163, 58, .18); color: #f2a33a; }
+.is-admin .role-pill { background: rgba(143, 151, 255, .18); color: #8f97ff; }
+/* What an admin may not do is hidden (the server refuses it anyway). */
+.no-remote [data-a="screen"],
+.no-passwords [data-a="showpw"], .no-passwords [data-a="rotatepw"],
+.no-pcs-manage [data-a="rename"], .no-pcs-manage [data-a="delete"], .no-pcs-manage [data-a="token"], .no-pcs-manage [data-a="revoke"],
+.no-pcs-manage [data-a="devscan"], .no-pcs-manage [data-a="devclear"],
+.no-pcs-control [data-a="lock"], .no-pcs-control [data-a="start"], .no-pcs-control [data-a="end"], .no-pcs-control [data-a="extend"],
+.no-pcs-control [data-a="cancel"], .no-pcs-control [data-a="message"], .no-pcs-control [data-a="restart"], .no-pcs-control [data-a="maint"],
+.no-pcs-control [data-a="maint-end"], .no-pcs-control [data-a="wake"], .no-pcs-control [data-a="shutdown"],
+.no-pcs-control [data-a="disable"], .no-pcs-control [data-a="enable"],
+.no-patrons [data-a="u-limits"], .no-patrons [data-a="u-reset"],
+.no-exports a[href*="/export/"] { display: none !important; }
+.report-text { max-width: 420px; white-space: pre-wrap; }
+.staff-row { display: grid; grid-template-columns: minmax(200px, 1fr) auto; gap: 8px 16px; align-items: start; padding: 12px 0; border-top: 1px solid var(--line, rgba(127, 127, 127, .2)); }
+.staff-row .perms { grid-column: 1 / -1; border: 0; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 4px 16px; }
+.staff-row .perms legend { font-size: 12px; font-weight: 700; color: var(--muted); margin-bottom: 4px; }
+.staff-row .actions { grid-column: 1 / -1; }
+@media (max-width: 640px) { .staff-row { grid-template-columns: 1fr; } }
+#dlgBody select { display: block; width: 100%; margin-top: 4px; }

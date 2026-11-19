@@ -207,6 +207,8 @@ function createRealtime({ server, library, config, auth, isSecure }) {
   library.on('changed', broadcastAdmins);
   // A registered peripheral was unplugged (or plugged back): every dashboard shows an alert at once.
   library.on('account-alert', (a) => { const msg = JSON.stringify({ type: 'alert', data: { ...a, category: 'account' } }); for (const c of adminWss.clients) if (c.readyState === 1) c.send(msg); });
+  // Reports about patrons: shown to super admins (they decide whether to block).
+  library.on('staff-alert', (a) => { const msg = JSON.stringify({ type: 'alert', data: { ...a, category: 'report' } }); for (const c of adminWss.clients) if (c.readyState === 1 && auth.isSuper(c.user)) c.send(msg); });
   library.on('device-alert', (a) => { const msg = JSON.stringify({ type: 'alert', data: a }); for (const c of adminWss.clients) if (c.readyState === 1) c.send(msg); });
   adminWss.on('connection', async (ws, req, user) => {
     ws.isAlive = true;
@@ -215,6 +217,9 @@ function createRealtime({ server, library, config, auth, isSecure }) {
     ws.on('message', (data) => {
       let msg;
       try { msg = JSON.parse(data); } catch { return; }
+      if (String(msg.type || '').startsWith('remote_') && msg.type !== 'remote_stop' && !auth.can(ws.user, 'remote')) {
+        return send(ws, { type: 'remote', pcId: msg.pcId, status: 'refused', reason: 'A super admin has not allowed you to use the live screen.' });
+      }
       handleAdminRemote(ws, msg).catch((e) => send(ws, { type: 'remote', pcId: msg.pcId, status: 'ended', reason: e.message }));
     });
     ws.on('close', () => { for (const [pcId, r] of remotes) if (r.admin === ws) endRemote(pcId, 'Staff closed the viewer.', true); });

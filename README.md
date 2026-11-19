@@ -86,6 +86,8 @@ The **Floor** tab has the same live map (Grid / Map switch): click a PC for its 
 
 **Apps and websites (optional, off by default):** with **Settings → Privacy → Record app and website names** on, each session keeps the names of the programs used (minutes in front) and the websites visited (for example `wikipedia.org`, with visits), shown under **Apps & sites** in the history. Names only, no addresses, titles or typing. Kept 30 days by default, admins only, every look logged; patrons are told on the lock screen and the privacy page. See [setup guide 6.6a](docs/SETUP-GUIDE.md).
 
+**Super admins and admins:** super admins (`ADMIN_EMAILS`) can do everything. They add admins in the **Staff** tab and tick what each admin may do. Blocking a patron needs a reason and a written report. Admins can't block: they send a report, and a super admin decides (**Reports** tab). See [setup guide 6.7](docs/SETUP-GUIDE.md).
+
 **Task Manager without ending Library PC:** patrons may open Task Manager (a dashboard setting), where the app shows as **Library PC** with its logo. Ending it is refused with *Access is denied*: the service protects the app processes, and runs as SYSTEM itself. See [setup guide 6.2a](docs/SETUP-GUIDE.md).
 
 **Accounts: guest + admin only:** the guest account has **no password** (any password someone puts on it is removed within a minute). Every account change on a PC (password changed, account created or enabled, someone made administrator) is reported live **with who did it**. Optionally the server **manages the admin password**: a random one per PC, shown to admins (logged), and replaced at once if someone changes it on the PC. See [setup guide 6.6b](docs/SETUP-GUIDE.md).

@@ -89,6 +89,7 @@ class Library extends EventEmitter {
       await this.db.run('INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING', [k, v]);
     }
     for (const r of await this.db.all('SELECT key, value FROM settings')) this.raw[r.key] = r.value;
+    await this.loadStaff();
     return this;
   }
 
@@ -1365,5 +1366,6 @@ require('./library-display')(Library, AppError);
 require('./library-power')(Library, AppError);
 require('./library-activity')(Library, AppError);
 require('./library-accounts')(Library, AppError);
+require('./library-staff')(Library, AppError);
 
 module.exports = { Library, AppError, DEFAULT_SETTINGS, sha256 };

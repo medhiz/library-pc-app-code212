@@ -187,8 +187,7 @@
         <h1>No computer booked</h1>
         <p class="muted">Your session has ended or your reservation expired. Thanks for visiting!</p>
         ${limits.length ? `<p class="muted small">Used today: ${limits.join(' · ')}.</p>` : ''}
-        <button class="btn" id="book">Get a computer</button>
-        <button class="btn danger" id="deleteMe">Delete my data</button>`;
+        <button class="btn" id="book">Get a computer</button>`;
     }
     view.innerHTML = html;
 
@@ -211,15 +210,6 @@
       await act(() => api('POST', '/api/me/leave-queue'), 'You left the waiting line.');
     });
     bind('notify', enableNotifications);
-    bind('deleteMe', async () => {
-      if (!confirm('Delete your account and data? Your email and name are deleted; your past sessions stay only as anonymous numbers. You can sign in again any time.')) return;
-      try {
-        await api('POST', '/api/me/delete');
-        view.innerHTML = '<h1>Your data was deleted</h1><p class="muted">Thank you for visiting the library.</p><a class="btn" href="/">Done</a>';
-        userBox.hidden = true;
-        clearInterval(pollTimer);
-      } catch (e) { if (e.message !== 'signin') { notice = { kind: 'error', text: e.message }; render(); } }
-    });
   }
 
   // ------------------------------------------------------------ notifications

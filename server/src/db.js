@@ -230,6 +230,30 @@ const SCHEMA = `
     config     TEXT NOT NULL,                     -- JSON: zones, layoutId, showQueue, showQr
     created_at BIGINT NOT NULL
   );
+  -- Staff added in the dashboard: super admins (everything) and admins (only what a super admin allowed).
+  -- ADMIN_EMAILS in the server settings are always super admins.
+  CREATE TABLE IF NOT EXISTS staff (
+    email       TEXT PRIMARY KEY,                 -- lower-case Google account
+    role        TEXT NOT NULL,                    -- 'admin' | 'superadmin'
+    permissions TEXT NOT NULL DEFAULT '[]',       -- JSON list (admins)
+    added_by    TEXT NOT NULL,
+    created_at  BIGINT NOT NULL,
+    updated_at  BIGINT NOT NULL
+  );
+  -- Reports about patrons: admins write them, super admins decide (block or dismiss). Blocks always have one.
+  CREATE TABLE IF NOT EXISTS patron_reports (
+    id            BIGSERIAL PRIMARY KEY,
+    user_id       BIGINT REFERENCES users(id) ON DELETE CASCADE,
+    author        TEXT NOT NULL,
+    reason        TEXT NOT NULL,
+    text          TEXT NOT NULL,
+    status        TEXT NOT NULL,                  -- open | blocked | dismissed
+    decided_by    TEXT,
+    decision_note TEXT,
+    created_at    BIGINT NOT NULL,
+    decided_at    BIGINT
+  );
+  CREATE INDEX IF NOT EXISTS patron_reports_user ON patron_reports(user_id);
 `;
 
 function toPg(sql) {

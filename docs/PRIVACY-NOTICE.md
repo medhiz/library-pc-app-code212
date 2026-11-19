@@ -45,7 +45,7 @@
 
 ## Your choices and rights
 
-- **Delete your account yourself:** open the booking page on your phone and tap **"Delete my data"** (when you have no computer booked). Your email and name are deleted, and your past sessions remain only as anonymous numbers.
+- **Delete your account:** ask at the help desk, and library staff delete it. Unused accounts are also deleted automatically. Your email and name are deleted, and your past sessions remain only as anonymous numbers.
 - **Copy, correction, deletion or questions:** contact **[help desk / data protection contact, email address]**.
 - **No Google account?** Ask staff at the desk for a guest session.
 - **Legal basis:** [for example "public task of the library" or "legitimate interest", under your local data protection law]. You may complain to **[your data protection authority]**.

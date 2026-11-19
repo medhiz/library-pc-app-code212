@@ -28,7 +28,7 @@ library-pc-hosting/
    Fill in at least:
    - `PUBLIC_URL=https://pc.mylibrary.org`
    - `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`
-   - `ADMIN_EMAILS=you@gmail.com` (the Google accounts that may open the dashboard)
+   - `ADMIN_EMAILS=you@gmail.com` (the super admins: they can do everything, and add other admins in the dashboard's Staff tab)
    - `SESSION_SECRET=` 32+ random characters (`openssl rand -base64 48`)
    - `DATABASE_URL=postgres://library:<a strong password>@db:5432/library`
    - `LIBRARY_NAME`, `PRIVACY_CONTACT`

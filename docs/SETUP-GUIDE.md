@@ -74,7 +74,7 @@ Caddy gets a certificate for `DOMAIN` automatically and forwards HTTPS and WebSo
 | `DATABASE_URL` | `postgres://library:…@db:5432/library` | Add `?sslmode=require` for a remote database |
 | `TRUST_PROXY` / `TLS_CERT_FILE`+`TLS_KEY_FILE` | `1` | One of the two TLS options |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | | From step 1 |
-| `ADMIN_EMAILS` | `librarian@mylibrary.org,it@mylibrary.org` | Google accounts allowed into `/admin/` |
+| `ADMIN_EMAILS` | `librarian@mylibrary.org,it@mylibrary.org` | **Super admins**: Google accounts that can do everything in `/admin/`. Other staff are added in the dashboard (**Staff** tab, see 6.7) |
 | `SESSION_SECRET` | 32+ random characters | `openssl rand -base64 48` |
 | `LIBRARY_NAME`, `PRIVACY_CONTACT`, `PRIVACY_UPDATED` | `City Library`, `privacy@mylibrary.org`, `2026-11-16` | Shown in the privacy notice at `/privacy` |
 
@@ -287,6 +287,13 @@ If the server is in the library's network but on another subnet, routers usually
 - **Patrons are told:** the lock screen shows a line saying it is recorded, and the privacy page (/privacy) describes it automatically while the setting is on.
 - **Before turning it on**, check your local data-protection rules (for example a declaration to your data-protection authority) and say why you record it.
 - Browsers in private/InPrivate mode don't keep history, so their sites are not seen. Disable private browsing with browser policies if needed.
+
+### 6.7 Staff roles: super admins and admins
+- **Super admins** can do everything: change settings, manage PCs, **block and unblock patrons, delete patron data**, and add or remove staff. The accounts in `ADMIN_EMAILS` are always super admins. Others can be made super admins in the **Staff** tab.
+- **Admins** are added by a super admin in the **Staff** tab with their Google account. They can look at the dashboard, and do only what a super admin ticked for them: control PCs, add or remove PCs, edit maps, live screen, TV screens, settings, patrons' limits, see apps and websites, PC admin passwords, CSV exports, the activity log. The server checks every request, so an admin can't get around this.
+- **Blocking a patron** always needs a **reason** (misuse, damage, behaviour, illegal content, library rules, other) and a **written report**: what happened, when and where. It is kept with the block, and the block is written to the Activity log.
+- **Admins can't block.** They tap **Report…** on the patron, choose why and write the report. Super admins get a live alert and a red number on the **Reports** tab, and decide there: **Block** or **Dismiss**, with an optional note. The admin sees the decision in their own Reports tab.
+- Removing a staff member signs them out of the dashboard at once.
 
 ### 6.6b Accounts on the PCs: guest + admin only
 Each PC should have only two accounts: the **guest** account that patrons use (no password) and your **admin** account.
