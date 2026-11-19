@@ -308,9 +308,9 @@ Each PC should have only two accounts: the **guest** account that patrons use (n
 
 ### 6.6 Peripheral alerts
 The dashboard warns as soon as one of the **library's own** devices is unplugged: keyboard, mouse, monitor, webcam, USB headset or speakers, printer, card or fingerprint reader. Each PC registers what is plugged in **the first time it starts** (while nobody is using it). Staff can register again at any time in the PC's panel (**Peripherals → Register again**), or for many PCs at once (**Select PCs → Register peripherals**). Registration is refused while someone is using the PC.
-- After registration the PC checks every 30 seconds and reports only *which registered devices are missing*. Devices patrons bring (USB sticks, their own headphones, phones) are never sent to the server, stored or shown.
+- After registration the PC checks **the moment Windows reports a device plugged in or out** (usually 1–3 seconds), and every 15 seconds as a backup. It reports only *which registered devices are missing*. Devices patrons bring (USB sticks, their own headphones, phones) are never sent to the server, stored or shown.
 - A device moved to another USB port still counts as the same device. Two identical monitors count as two.
-- Alerts: a red box on the Floor tab, a ⚠ on the PC's tile, a message with a short sound on every open dashboard, and a line in **Activity** (`device.removed` / `device.returned`).
+- Alerts: a **dialog with a sound** that pops up on every open dashboard and stays until someone presses OK (several unplugged devices collect in the same dialog, with **Show PC**; a device plugged back in is marked green), a red box on the Floor tab, a ⚠ on the PC's tile, and a line in **Activity** (`device.removed` / `device.returned`).
 - Analog headphones on the jack can't be detected (Windows doesn't see them as devices). USB headsets can.
 
 ---

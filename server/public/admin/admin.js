@@ -53,10 +53,47 @@
       dlg.oncancel = () => done(false);
       dlg.onclose = () => done(dlg.returnValue === 'ok');
       dlg.returnValue = '';
+      $('#dlgOk').className = 'btn';
       dlg.showModal();
       const first = $('input,textarea', dlg); if (first) first.focus();
     });
   }
+
+  /**
+   * Confirmation as a dialog (instead of the browser's plain box). "Lock PC #3 now? The session ends…" becomes
+   * the title "Lock PC #3 now?" with the rest as text. Words like remove/delete/revoke/shut down get a red button.
+   */
+  async function confirmBox(message, okText) {
+    const m = String(message).match(/^(.*?\?)\s*([\s\S]*)$/);
+    const title = m ? m[1] : String(message);
+    const text = m ? m[2] : '';
+    const danger = /\b(remove|delete|revoke|reject|shut down|end|lock|discard|replace|restart|stop)\b/i.test(title);
+    const ok = okText || (danger ? (title.match(/^(\w+(?: down)?)/) || ['', 'Yes'])[1] : 'Yes');
+    const p = ask(title, text ? [{ type: 'note', label: text }] : [], ok.charAt(0).toUpperCase() + ok.slice(1));
+    if (danger) $('#dlgOk').className = 'btn danger';
+    $('#dlgOk').focus();
+    return !!(await p);
+  }
+  window.LPC_confirm = confirmBox; // map editor, TV screens
+
+  // ------------------------------------------------------------ peripheral alert dialog
+  // Unplugged library peripherals pop up at once in a dialog (with a sound) that stays until someone closes it.
+  // Several alerts collect in the same dialog; one plugged back in is marked so.
+  const devAlerts = [];
+  function showDeviceDialog() {
+    const dlg = $('#devDialog');
+    const open = devAlerts.filter((a) => !a.back).length;
+    $('#devDlgTitle').textContent = open ? `⚠ ${open === 1 ? 'A peripheral was' : `${open} peripherals were`} unplugged` : '✓ All plugged back in';
+    $('#devDlgList').innerHTML = devAlerts.map((a) => `<li class="${a.back ? 'back' : ''}">
+      <div><strong>${esc(a.kind)}</strong> – ${esc(a.name)}<br><span class="muted small">${esc(a.pcName)}${a.zone ? ` · ${esc(a.zone)}` : ''} · ${hm(a.at)}${a.back ? ` · <span class="ok">plugged back in ${hm(a.backAt)}</span>` : ''}</span></div>
+      <button type="button" class="btn secondary small" data-devpc="${esc(a.pcId)}">Show PC</button></li>`).join('');
+    if (!dlg.open) dlg.showModal();
+  }
+  $('#devDialog').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-devpc]');
+    if (b) { $('#devDialog').close(); devAlerts.length = 0; openUser = null; openPc = b.dataset.devpc; renderDrawer(); }
+  });
+  $('#devDialog').addEventListener('close', () => { devAlerts.length = 0; });
 
   // ------------------------------------------------------------ tabs
   function showTab(name) {
@@ -95,17 +132,13 @@
       return;
     }
     if (a.status === 'missing') {
-      toast(`⚠ ${a.kind} unplugged from ${a.pcName}${a.zone ? ` (${a.zone})` : ''}: ${a.name}`, true);
-      try {
-        const ctx = new (window.AudioContext || window.webkitAudioContext)();
-        for (const [i, f] of [[0, 880], [1, 660]]) {
-          const o = ctx.createOscillator(); const g = ctx.createGain();
-          o.frequency.value = f; g.gain.value = 0.08; o.connect(g); g.connect(ctx.destination);
-          o.start(ctx.currentTime + i * 0.18); o.stop(ctx.currentTime + i * 0.18 + 0.15);
-        }
-        setTimeout(() => ctx.close(), 800);
-      } catch { /* no audio */ }
-    } else toast(`✓ ${a.kind} plugged back in on ${a.pcName}`);
+      devAlerts.push({ ...a });
+      showDeviceDialog();
+      beep();
+    } else {
+      const open = devAlerts.find((x) => !x.back && x.pcId === a.pcId && x.name === a.name);
+      if (open && $('#devDialog').open) { open.back = true; open.backAt = a.at; showDeviceDialog(); } else toast(`✓ ${a.kind} plugged back in on ${a.pcName}`);
+    }
   }
 
   const remaining = (p) => (p.session ? p.session.endsAt - (snap.serverTime + (Date.now() - snapAt)) : 0);
@@ -244,7 +277,7 @@
         : action === 'wake' ? ' A Wake-on-LAN signal is sent to each PC that is off.'
         : action === 'devices-scan' ? ' What is plugged into each free PC now becomes its watched equipment. PCs in use are skipped.'
           : action === 'revoke-token' ? ' They disconnect now and can be enrolled again with an enrollment code (use this before re-imaging).' : '';
-      if (!confirm(`${what} ${label}?${warn}`)) return;
+      if (!await confirmBox(`${what} ${label}?${warn}`)) return;
     }
     act(async () => {
       const r = await api('POST', '/api/admin/bulk', payload);
@@ -265,9 +298,9 @@
   };
   $('#search').oninput = renderFloor;
   $('#deviceAlerts').onclick = (e) => { const b = e.target.closest('[data-openpc]'); if (b) { openUser = null; openPc = b.dataset.openpc; renderDrawer(); } };
-  $('#queueList').onclick = (e) => {
+  $('#queueList').onclick = async (e) => {
     const b = e.target.closest('[data-unqueue]');
-    if (b && confirm('Remove this patron from the waiting line? They will be notified.')) act(() => api('DELETE', `/api/admin/queue/${b.dataset.unqueue}`), 'Removed from the line');
+    if (b && await confirmBox('Remove this patron from the waiting line? They will be notified.')) act(() => api('DELETE', `/api/admin/queue/${b.dataset.unqueue}`), 'Removed from the line');
   };
   $('#filters').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; filter = b.dataset.f; $$('#filters button').forEach((x) => x.classList.toggle('on', x === b)); renderFloor(); };
   setInterval(() => { if (snap && !$('#tab-floor').hidden) renderFloor(); }, 10000);
@@ -454,10 +487,10 @@
     const p = snap.pcs.find((x) => x.id === id);
     switch (b.dataset.a) {
       case 'screen': if (window.RemoteViewer) window.RemoteViewer.open(p); return;
-      case 'lock': if (confirm(`Lock PC #${p.number} now? ${p.session ? 'The session ends; the patron is logged off and the PC wiped.' : 'Maintenance ends; the PC logs off and is wiped.'}`)) act(() => api('POST', `${base}/lock`), 'PC locked'); return;
-      case 'restart': if (confirm(`Restart PC #${p.number}?${p.session ? ' The running session ends first.' : ''} Windows restarts in about 15 seconds.`)) act(() => api('POST', `${base}/restart`), 'Restart sent'); return;
+      case 'lock': if (await confirmBox(`Lock PC #${p.number} now? ${p.session ? 'The session ends; the patron is logged off and the PC wiped.' : 'Maintenance ends; the PC logs off and is wiped.'}`)) act(() => api('POST', `${base}/lock`), 'PC locked'); return;
+      case 'restart': if (await confirmBox(`Restart PC #${p.number}?${p.session ? ' The running session ends first.' : ''} Windows restarts in about 15 seconds.`)) act(() => api('POST', `${base}/restart`), 'Restart sent'); return;
       case 'wake': return act(async () => { const r = await api('POST', `${base}/wake`); toast(r.result === 'already_on' ? 'This PC is already on' : `Switch-on signal sent${r.relays ? ` (via ${r.relays} PC${r.relays > 1 ? 's' : ''} nearby${r.direct ? ' and the server' : ''})` : r.direct ? ' (by the server)' : ''}. It should be online in 1–2 minutes.`); });
-      case 'shutdown': if (confirm(`Shut down ${p.name}?${p.session ? ' The running session ends first; the patron is logged off and the PC wiped.' : ''} Windows shuts down in about 30 seconds.`)) act(() => api('POST', `${base}/shutdown`), 'Shut down sent'); return;
+      case 'shutdown': if (await confirmBox(`Shut down ${p.name}?${p.session ? ' The running session ends first; the patron is logged off and the PC wiped.' : ''} Windows shuts down in about 30 seconds.`)) act(() => api('POST', `${base}/shutdown`), 'Shut down sent'); return;
       case 'devscan': return act(async () => { await api('POST', `${base}/devices/scan`); toast(`Reading ${p.name}'s devices…`); });
       case 'showpw': return act(async () => {
         const r = await api('GET', base + '/admin-password');
@@ -465,11 +498,11 @@
         clearTimeout(window.__pwT); window.__pwT = setTimeout(() => { if ($('#pwBox')) $('#pwBox').innerHTML = ''; }, 60_000);
       });
       case 'copypw': navigator.clipboard.writeText($('#pwVal').textContent).then(() => toast('Copied')).catch(() => {}); return;
-      case 'rotatepw': if (confirm('Set a new admin password on ' + p.name + '? The current one stops working.')) act(async () => { await api('POST', base + '/admin-password/rotate'); pcAcc.at = 0; toast('The PC sets a new password within a few seconds'); }); return;
-      case 'devclear': if (confirm(`Stop watching ${p.name}'s peripherals?`)) act(() => api('DELETE', `${base}/devices`), 'No longer watched'); return;
+      case 'rotatepw': if (await confirmBox('Set a new admin password on ' + p.name + '? The current one stops working.')) act(async () => { await api('POST', base + '/admin-password/rotate'); pcAcc.at = 0; toast('The PC sets a new password within a few seconds'); }); return;
+      case 'devclear': if (await confirmBox(`Stop watching ${p.name}'s peripherals?`)) act(() => api('DELETE', `${base}/devices`), 'No longer watched'); return;
       case 'extend': return act(() => api('POST', `${base}/extend`, { minutes: Number(b.dataset.m) }), 'Time changed');
-      case 'end': if (confirm(`End the session on PC #${p.number}? The patron is logged out and the PC is wiped.`)) act(() => api('POST', `${base}/end`), 'Session ended'); return;
-      case 'cancel': if (confirm('Cancel this reservation?')) act(() => api('POST', `${base}/cancel-reservation`), 'Reservation cancelled'); return;
+      case 'end': if (await confirmBox(`End the session on PC #${p.number}? The patron is logged out and the PC is wiped.`)) act(() => api('POST', `${base}/end`), 'Session ended'); return;
+      case 'cancel': if (await confirmBox('Cancel this reservation?')) act(() => api('POST', `${base}/cancel-reservation`), 'Reservation cancelled'); return;
       case 'start': {
         const r = await ask(`Unlock PC #${p.number}`, [{ name: 'label', label: 'Patron name or card number (for the log)', value: 'Guest' }, { name: 'minutes', label: 'Minutes', type: 'number', value: snap.settings.sessionMinutes, min: 1 }], 'Unlock');
         if (r) act(() => api('POST', `${base}/start`, { label: r.label, minutes: Number(r.minutes) }), 'PC unlocked');
@@ -487,19 +520,19 @@
       }
       case 'enable': return act(() => api('POST', `${base}/enable`), 'PC back in service');
       case 'token': return showToken(id, p.number);
-      case 'revoke': if (confirm(`Revoke PC #${p.number}'s device token? It disconnects and can't reconnect until it is enrolled again.`)) act(() => api('DELETE', `${base}/token`), 'Token revoked'); return;
+      case 'revoke': if (await confirmBox(`Revoke PC #${p.number}'s device token? It disconnects and can't reconnect until it is enrolled again.`)) act(() => api('DELETE', `${base}/token`), 'Token revoked'); return;
       case 'maint': {
         const r = await ask(`Maintenance mode on PC #${p.number}`, [{ type: 'note', label: 'The PC unlocks for staff now. When maintenance ends, it logs off and is wiped.' }, { name: 'minutes', label: 'Minutes', type: 'number', value: 30, min: 5 }], 'Start');
         if (r) act(() => api('POST', `${base}/maintenance`, { minutes: Number(r.minutes) }), 'Maintenance mode started');
         return;
       }
-      case 'maint-end': if (confirm(`End maintenance on PC #${p.number}? It logs off and is wiped.`)) act(() => api('POST', `${base}/maintenance/end`), 'Maintenance ended'); return;
+      case 'maint-end': if (await confirmBox(`End maintenance on PC #${p.number}? It logs off and is wiped.`)) act(() => api('POST', `${base}/maintenance/end`), 'Maintenance ended'); return;
       case 'rename': {
         const r = await ask(`PC #${p.number}`, [{ name: 'name', label: 'Name', value: p.name }, { name: 'location', label: 'Location (shown to patrons)', value: p.location }], 'Save');
         if (r) act(() => api('PATCH', base, r), 'Saved');
         return;
       }
-      case 'delete': if (confirm(`Remove ${p.id} from the system? If its client is still running it will register again.`)) act(async () => { await api('DELETE', base); closeDrawer(); }, 'PC removed'); return;
+      case 'delete': if (await confirmBox(`Remove ${p.id} from the system? If its client is still running it will register again.`)) act(async () => { await api('DELETE', base); closeDrawer(); }, 'PC removed'); return;
       default:
     }
   };
@@ -593,7 +626,7 @@
       case 'u-ban': return blockOrReport(id, 'this patron', refresh);
       case 'u-unban': return act(async () => { await api('POST', `/api/admin/users/${id}/unban`); await refresh(); }, 'Patron unblocked');
       case 'u-delete':
-        if (!confirm('Delete this patron\'s data (privacy request)? Their email and name are deleted, any session or reservation ends, and their history stays only as anonymous numbers. This cannot be undone.')) return;
+        if (!await confirmBox('Delete this patron\'s data (privacy request)? Their email and name are deleted, any session or reservation ends, and their history stays only as anonymous numbers. This cannot be undone.')) return;
         return act(async () => { await api('DELETE', `/api/admin/users/${id}`); closeDrawer(); loadUsers(); }, 'Patron data deleted');
       default:
     }
@@ -807,7 +840,7 @@
       const r = await ask(`Disable ${p.name} (maintenance)`, [{ type: 'note', label: 'The PC is kept but not given to patrons. Any session ends.' }, { name: 'reason', label: 'Reason (shown on the PC)', value: 'Out of order' }], 'Disable');
       if (r) act(() => api('POST', `${base}/disable`, { reason: r.reason }), 'PC disabled');
     } else if (a.dataset.rowA === 'enable') act(() => api('POST', `${base}/enable`), 'PC enabled');
-    else if (a.dataset.rowA === 'delete' && confirm(`Remove ${p.name}? It disappears from the maps too. ${p.enrolled ? 'Its device token stops working.' : ''}`)) act(() => api('DELETE', base), 'PC removed');
+    else if (a.dataset.rowA === 'delete' && await confirmBox(`Remove ${p.name}? It disappears from the maps too. ${p.enrolled ? 'Its device token stops working.' : ''}`)) act(() => api('DELETE', base), 'PC removed');
   };
 
   $('#pcCountApply').onclick = () => act(async () => {
@@ -828,7 +861,7 @@
   }
   $('#reqList').onclick = async (e) => {
     const ap = e.target.closest('[data-approve]'); const rj = e.target.closest('[data-reject]');
-    if (rj && confirm('Reject this PC? It can ask again in an hour.')) return act(async () => { await api('POST', `/api/admin/devices/requests/${rj.dataset.reject}/reject`); loadRequests(); }, 'Rejected');
+    if (rj && await confirmBox('Reject this PC? It can ask again in an hour.')) return act(async () => { await api('POST', `/api/admin/devices/requests/${rj.dataset.reject}/reject`); loadRequests(); }, 'Rejected');
     if (!ap) return;
     const next = Math.max(0, ...snap.pcs.map((p) => p.number)) + 1;
     const num = ap.dataset.num || next;
@@ -847,9 +880,9 @@
       <td>${c.uses} / ${c.max_uses}</td><td><button class="btn danger small" data-revoke-code="${c.id}">Revoke</button></td></tr>`).join('')
       || '<tr><td colspan="5" class="muted">No active enrollment codes.</td></tr>';
   }
-  $('#ectable').onclick = (e) => {
+  $('#ectable').onclick = async (e) => {
     const b = e.target.closest('[data-revoke-code]');
-    if (b && confirm('Revoke this enrollment code? PCs already enrolled keep working.')) act(async () => { await api('DELETE', `/api/admin/enrollment-codes/${b.dataset.revokeCode}`); loadEnrollmentCodes(); }, 'Code revoked');
+    if (b && await confirmBox('Revoke this enrollment code? PCs already enrolled keep working.')) act(async () => { await api('DELETE', `/api/admin/enrollment-codes/${b.dataset.revokeCode}`); loadEnrollmentCodes(); }, 'Code revoked');
   };
   $('#ecCreate').onclick = () => act(async () => {
     const r = await api('POST', '/api/admin/enrollment-codes', { hours: Number($('#ecHours').value), maxUses: Number($('#ecUses').value) });
@@ -862,7 +895,7 @@
   });
 
   async function showToken(pcId, number) {
-    if (!confirm(`Issue a new device token for PC #${number}? Its current token stops working immediately and the PC disconnects until it is configured with the new one.`)) return;
+    if (!await confirmBox(`Issue a new device token for PC #${number}? Its current token stops working immediately and the PC disconnects until it is configured with the new one.`)) return;
     await act(async () => {
       const r = await api('POST', `/api/admin/pcs/${encodeURIComponent(pcId)}/token`);
       await ask(`Device token for PC #${number}`, [

@@ -45,8 +45,8 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("Library PC Service")]
 [assembly: System.Reflection.AssemblyProduct("Library PC")]
 [assembly: System.Reflection.AssemblyDescription("Library PC session service")]
-[assembly: System.Reflection.AssemblyVersion("1.7.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.7.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.8.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.8.0.0")]
 
 namespace LibraryPC
 {
@@ -77,6 +77,7 @@ namespace LibraryPC
                         case "--keyblock": return KeyBlocker.Run(rest);
                         case "--input": return InputInjector.Run(rest);
                         case "--devices": return Devices.Print();
+                        case "--device-watch": return Devices.Watch();
                         case "--apps": return Apps.Print();
                         case "--accounts": return Accounts.List();
                         case "--account-events": return Accounts.Events(rest.Count > 1 ? long.Parse(rest[1]) : 0);
@@ -426,6 +427,25 @@ namespace LibraryPC
             sb.Append(']');
             Console.OutputEncoding = Encoding.UTF8;
             Console.WriteLine(sb.ToString());
+            return 0;
+        }
+
+        /// <summary>
+        /// Prints "change" the moment Windows reports a device plugged in or out (WMI Win32_DeviceChangeEvent), so
+        /// the agent checks at once instead of waiting for its next round. Ends when the parent closes stdin.
+        /// </summary>
+        public static int Watch()
+        {
+            Console.OutputEncoding = Encoding.UTF8;
+            using (var w = new System.Management.ManagementEventWatcher(new System.Management.WqlEventQuery("SELECT * FROM Win32_DeviceChangeEvent")))
+            {
+                w.EventArrived += (s, e) => { try { Console.Out.WriteLine("change"); Console.Out.Flush(); } catch { Environment.Exit(0); } };
+                w.Start();
+                Console.Out.WriteLine("ready");
+                Console.Out.Flush();
+                while (Console.In.Read() != -1) { }
+                w.Stop();
+            }
             return 0;
         }
 

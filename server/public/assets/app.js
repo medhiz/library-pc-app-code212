@@ -9,6 +9,18 @@
   let pollTimer = null;
   let adminChoice = null;  // { pcId, pcNumber, t } when an admin scanned a PC's QR code
 
+  // Confirmation as a dialog that fits the page (instead of the browser's plain box).
+  window.LPC_confirm = (message) => new Promise((resolve) => {
+    const m = String(message).match(/^(.*?\?)\s*([\s\S]*)$/);
+    const d = document.createElement('dialog');
+    d.className = 'confirm-dlg';
+    d.innerHTML = '<form method="dialog"><h2></h2><p class="muted"></p><div class="confirm-actions"><button value="no" class="btn secondary">No</button><button value="yes" class="btn danger">Yes</button></div></form>';
+    d.querySelector('h2').textContent = m ? m[1] : String(message);
+    d.querySelector('p').textContent = m ? m[2] : '';
+    document.body.appendChild(d);
+    d.addEventListener('close', () => { resolve(d.returnValue === 'yes'); d.remove(); });
+    d.showModal();
+  });
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const clock = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const mmss = (ms) => {
@@ -196,17 +208,17 @@
       userBox.innerHTML = `<span>Signed in as ${esc(status.user.email)}</span>${status.isAdmin ? '<a href="/admin/">Admin</a>' : ''}<a href="/privacy">Privacy</a><a href="/auth/logout">Sign out</a>`;
     }
     bind('end', async () => {
-      if (!confirm('End your session now? The PC will be locked and your files erased.')) return;
+      if (!await window.LPC_confirm('End your session now? The PC will be locked and your files erased.')) return;
       await act(() => api('POST', '/api/me/end'), 'Session ended.');
     });
     bind('cancel', async () => {
-      if (!confirm('Cancel this reservation?')) return;
+      if (!await window.LPC_confirm('Cancel this reservation?')) return;
       await act(() => api('POST', '/api/me/cancel'), 'Reservation cancelled.');
     });
     bind('book', () => act(() => api('POST', '/api/reserve'), null));
     bind('extend', () => act(() => api('POST', '/api/me/extend'), (r) => `Added ${r.extendedMinutes} minutes.`));
     bind('leave', async () => {
-      if (!confirm('Leave the waiting line? You will lose your place.')) return;
+      if (!await window.LPC_confirm('Leave the waiting line? You will lose your place.')) return;
       await act(() => api('POST', '/api/me/leave-queue'), 'You left the waiting line.');
     });
     bind('notify', enableNotifications);

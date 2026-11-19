@@ -71,14 +71,14 @@
     try { await openLayout(cur.id, true); L().toast('Map updated with the latest saved version'); } catch { /* next time */ } finally { refreshing = false; }
   }
 
-  function confirmDiscard() { return !dirty() || confirm('Discard the unsaved changes to this layout?'); }
+  async function confirmDiscard() { return !dirty() || await window.LPC_confirm('Discard the unsaved changes to this layout?'); }
 
   async function save() {
     if (!cur) return;
     try {
       // Someone saved this map after it was opened here: ask before overwriting their version.
       const latest = await L().api('GET', `/api/admin/layouts/${cur.id}`).catch(() => null);
-      if (latest && Number(latest.updatedAt) > Number(cur.updatedAt || 0) && !confirm('This map was changed in another window or by another staff member after you opened it. Save anyway and replace their version?')) return;
+      if (latest && Number(latest.updatedAt) > Number(cur.updatedAt || 0) && !await window.LPC_confirm('This map was changed in another window or by another staff member after you opened it. Save anyway and replace their version?')) return;
       cur = await L().api('PUT', `/api/admin/layouts/${cur.id}`, { name: cur.name, data: cur.data });
       savedJson = JSON.stringify(cur.data);
       L().toast(cur.active ? 'Saved – the TV shows it now' : 'Saved');
@@ -589,7 +589,7 @@
       selected = new Set(added); fit(); render();
     };
     $('#meTools').addEventListener('click', (e) => { const b = e.target.closest('button[data-tool]'); if (b) setTool(b.dataset.tool, b.dataset.kind); });
-    $('#meLayout').onchange = async (e) => { if (!confirmDiscard()) { e.target.value = String(cur.id); return; } await openLayout(Number(e.target.value)); };
+    $('#meLayout').onchange = async (e) => { if (!(await confirmDiscard())) { e.target.value = String(cur.id); return; } await openLayout(Number(e.target.value)); };
     $('#meSave').onclick = save;
     $('#meUndo').onclick = undo; $('#meRedo').onclick = redo;
     $('#meZoomIn').onclick = () => zoomAt(1 / 1.25, view.x + view.w / 2, view.y + view.h / 2);
@@ -600,23 +600,23 @@
     $('#meW').onchange = (e) => { pushHistory(); d().width = Math.max(2, num(e.target.value)); fit(); render(); };
     $('#meH').onchange = (e) => { pushHistory(); d().height = Math.max(2, num(e.target.value)); fit(); render(); };
     $('#meNew').onclick = async () => {
-      if (!confirmDiscard()) return;
+      if (!(await confirmDiscard())) return;
       const r = await L().ask('New layout', [{ name: 'name', label: 'Name', value: 'Exam period' }, { type: 'note', label: 'Starts as a copy of the current plan (walls, rooms, PCs). You can change it freely.' }], 'Create');
       if (!r) return;
       try { const l = await L().api('POST', `/api/admin/layouts/${cur.id}/duplicate`, { name: r.name }); await loadLayouts(l.id); } catch (e) { L().toast(e.message, true); }
     };
-    $('#meDup').onclick = async () => { if (!confirmDiscard()) return; try { const l = await L().api('POST', `/api/admin/layouts/${cur.id}/duplicate`, {}); await loadLayouts(l.id); } catch (e) { L().toast(e.message, true); } };
+    $('#meDup').onclick = async () => { if (!(await confirmDiscard())) return; try { const l = await L().api('POST', `/api/admin/layouts/${cur.id}/duplicate`, {}); await loadLayouts(l.id); } catch (e) { L().toast(e.message, true); } };
     $('#meRename').onclick = async () => {
       const r = await L().ask('Rename layout', [{ name: 'name', label: 'Name', value: cur.name }], 'Rename');
       if (!r || !r.name.trim()) return;
       try { await L().api('PUT', `/api/admin/layouts/${cur.id}`, { name: r.name.trim() }); cur.name = r.name.trim(); const keep = JSON.stringify(cur.data); await loadLayouts(cur.id); cur.data = JSON.parse(keep); render(); } catch (e) { L().toast(e.message, true); }
     };
     $('#meDelete').onclick = async () => {
-      if (!confirm(`Delete the layout "${cur.name}"? PCs are not deleted.`)) return;
+      if (!await window.LPC_confirm(`Delete the layout "${cur.name}"? PCs are not deleted.`)) return;
       try { await L().api('DELETE', `/api/admin/layouts/${cur.id}`); cur = null; await loadLayouts(); } catch (e) { L().toast(e.message, true); }
     };
     $('#meActivate').onclick = async () => {
-      if (dirty() && confirm('Save the changes first?')) await save();
+      if (dirty() && await window.LPC_confirm('Save the changes first?')) await save();
       try { cur = await L().api('POST', `/api/admin/layouts/${cur.id}/activate`); const keep = cur.id; await loadLayouts(keep); L().toast(`"${cur.name}" is now on the TV`); } catch (e) { L().toast(e.message, true); }
     };
     $('#meBgFile').onchange = async (e) => {

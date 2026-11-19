@@ -150,3 +150,11 @@ input:focus, select:focus { outline: none; border-color: var(--accent); box-shad
 .ticket { font: 800 1.5em/1 var(--font-display); letter-spacing: .04em; color: var(--accent); }
 
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* Confirmation dialog */
+.confirm-dlg { border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); width: min(420px, calc(100% - 32px)); padding: 24px; box-shadow: var(--shadow); }
+.confirm-dlg::backdrop { background: rgba(10, 14, 28, .45); }
+.confirm-dlg h2 { margin: 0 0 8px; font-size: 20px; }
+.confirm-dlg p:empty { display: none; }
+.confirm-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 18px; }
+.confirm-actions .btn { width: auto; flex: 1; }

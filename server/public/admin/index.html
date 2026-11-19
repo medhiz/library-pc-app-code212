@@ -387,6 +387,8 @@
   <div class="drawer-backdrop" id="drawerBackdrop"></div>
 
   <dialog id="dialog"><form method="dialog" id="dialogForm"><h3 id="dlgTitle"></h3><div id="dlgBody"></div><div class="dlg-actions"><button value="cancel" class="btn secondary" formnovalidate>Cancel</button><button value="ok" class="btn" id="dlgOk">OK</button></div></form></dialog>
+  <!-- Peripheral alerts: pop up at once and stay until closed -->
+  <dialog id="devDialog" class="dev-dialog" aria-labelledby="devDlgTitle"><form method="dialog"><h3 id="devDlgTitle"></h3><p class="muted small">A library peripheral was unplugged. Patrons' own devices are never watched.</p><ul id="devDlgList"></ul><div class="dlg-actions"><button value="ok" class="btn">OK</button></div></form></dialog>
   <!-- Live screen viewer -->
   <section class="rv" id="rv" hidden aria-label="Live screen">
     <header class="rv-head">

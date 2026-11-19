@@ -105,13 +105,13 @@
 
   $('#scrAdd').addEventListener('click', () => { editing = { id: 0, name: '', slug: '', zones: [], layoutId: null, showQueue: false, showQr: false }; renderScreens(); $('[data-scr-form] input[name=name]').focus(); });
 
-  $('#scrtable').addEventListener('click', (e) => {
+  $('#scrtable').addEventListener('click', async (e) => {
     const b = e.target.closest('[data-scr]'); if (!b) return;
     const id = Number(b.closest('tr').dataset.id || (editing && editing.id) || 0);
     const s = id === -1 ? { id: -1, builtin: true, showQueue: settings.showQueue, showQr: settings.showQr } : screens.find((x) => x.id === id);
     if (b.dataset.scr === 'edit') { editing = { ...s }; renderScreens(); }
     else if (b.dataset.scr === 'cancel') { editing = null; renderScreens(); }
-    else if (b.dataset.scr === 'del' && confirm(`Delete the screen "${s.name}"? A TV showing /display/${s.slug} will show "Unknown screen".`)) {
+    else if (b.dataset.scr === 'del' && await window.LPC_confirm(`Delete the screen "${s.name}"? A TV showing /display/${s.slug} will show "Unknown screen".`)) {
       L().act(async () => { await L().api('DELETE', `/api/admin/screens/${id}`); await show(); }, 'Screen deleted');
     }
   });

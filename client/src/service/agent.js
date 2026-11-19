@@ -56,7 +56,9 @@ class Agent extends EventEmitter {
     c.on('remote', (m) => this.onRemote(m));
     c.start();
     this.timers = [setInterval(() => this.tick(), 1000)];
-    this.timers.push(setInterval(() => this.checkDevices().catch(() => {}), this.deviceCheckMs || 30_000));
+    // Peripherals: checked the moment Windows reports a device change, and every 15 s in case an event is missed.
+    this.timers.push(setInterval(() => this.checkDevices().catch(() => {}), this.deviceCheckMs || 15_000));
+    if (!this.listDevicesFn) this.stopDeviceWatch = require('../devices').watchDevices(this.helperExe(), () => this.onDeviceChange(), this.log);
     c.on('update', () => { // new watch list from the server (registration) -> check soon
       const w = JSON.stringify((c.server && c.server.devices) || null);
       if (w !== this.lastWatch) { this.lastWatch = w; this.lastMissing = null; setTimeout(() => this.checkDevices().catch(() => {}), 500); }
@@ -71,6 +73,7 @@ class Agent extends EventEmitter {
 
   stop() {
     for (const t of this.timers || []) clearInterval(t);
+    if (this.stopDeviceWatch) this.stopDeviceWatch();
     this.client.stop();
   }
 
@@ -394,11 +397,21 @@ class Agent extends EventEmitter {
     }
   }
 
+  helperExe() {
+    return process.env.LIBRARYPC_SERVICE_EXE || this.cfg.serviceExe
+      || [path.join(process.resourcesPath || '', 'LibraryPCService.exe'), path.join(__dirname, '..', '..', 'service', 'bin', 'LibraryPCService.exe')].find((p) => fs.existsSync(p));
+  }
+
+  /** A device was plugged in or out: check right away, and once more a moment later (Windows updates its list in steps). */
+  onDeviceChange() {
+    clearTimeout(this.devTimerA); clearTimeout(this.devTimerB);
+    this.devTimerA = setTimeout(() => this.checkDevices().catch(() => {}), 700);
+    this.devTimerB = setTimeout(() => this.checkDevices().catch(() => {}), 3000);
+  }
+
   listDevices() {
     if (this.listDevicesFn) return this.listDevicesFn();
-    const exe = process.env.LIBRARYPC_SERVICE_EXE || this.cfg.serviceExe
-      || [path.join(process.resourcesPath || '', 'LibraryPCService.exe'), path.join(__dirname, '..', '..', 'service', 'bin', 'LibraryPCService.exe')].find((p) => fs.existsSync(p));
-    return require('../devices').listDevices(exe);
+    return require('../devices').listDevices(this.helperExe());
   }
 
   // ------------------------------------------------------------------ live screen view / remote control

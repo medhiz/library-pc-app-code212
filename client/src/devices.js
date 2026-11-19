@@ -56,4 +56,27 @@ function listDevices(exe, timeoutMs = 20_000) {
   });
 }
 
-module.exports = { keyOf, normalize, missing, listDevices };
+/**
+ * Calls onChange() the moment Windows reports a device plugged in or out ("LibraryPCService.exe --device-watch").
+ * Restarts the helper if it stops. Returns stop().
+ */
+function watchDevices(exe, onChange, log = console, spawn = require('child_process').spawn) {
+  if (!exe || process.platform !== 'win32') return () => {};
+  let child = null; let stopped = false; let timer = null;
+  const start = () => {
+    if (stopped) return;
+    child = spawn(exe, ['--device-watch'], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+    let buf = '';
+    child.stdout.on('data', (x) => {
+      buf += x;
+      const lines = buf.split(/\r?\n/); buf = lines.pop();
+      if (lines.some((l) => l.trim() === 'change')) onChange();
+    });
+    child.on('error', (e) => log.warn('[devices] watcher', e.message));
+    child.on('exit', () => { child = null; if (!stopped) timer = setTimeout(start, 5000); });
+  };
+  start();
+  return () => { stopped = true; clearTimeout(timer); if (child) { try { child.stdin.end(); } catch { /* gone */ } child.kill(); } };
+}
+
+module.exports = { keyOf, normalize, missing, listDevices, watchDevices };
