@@ -455,3 +455,8 @@ label.exampc > span:nth-child(2) { font-weight: 600; margin-right: auto; }
 .exampc-map { border: 1px solid var(--line); border-radius: var(--radius-sm); margin-top: 6px; max-height: 440px; overflow: auto; background: var(--surface-2); }
 .exampc-map .floormap { cursor: pointer; }
 .examform .viewtoggle button { padding: 4px 10px; }
+
+.examcands { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 4px; font-size: 12.5px; }
+.examcand { color: var(--muted); background: var(--surface-2); padding: 2px 8px; border-radius: 6px; }
+.examcand.used { opacity: .6; }
+.examcandcode { font-family: var(--mono, ui-monospace, monospace); color: var(--exam); letter-spacing: 1px; }

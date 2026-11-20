@@ -274,16 +274,22 @@ const SCHEMA = `
     url              TEXT NOT NULL,
     lockdown         TEXT NOT NULL,                  -- locked | sites | free
     allowed          TEXT NOT NULL DEFAULT '[]',     -- JSON: extra allowed site domains (lockdown = sites)
-    candidates       TEXT NOT NULL DEFAULT '[]',     -- JSON: [{ name }] – who sits the exam (informational)
-    starts_at        BIGINT NOT NULL,
-    duration_minutes INTEGER NOT NULL,
-    code             TEXT NOT NULL,                  -- 6-digit code candidates enter at the PC
+    per_candidate    INTEGER NOT NULL DEFAULT 0,     -- 1 = each candidate has their own code (and maybe their own link)
+    candidates       TEXT NOT NULL DEFAULT '[]',     -- JSON: [{ name, email, url?, code?, usedAt? }]
+    starts_at        BIGINT NOT NULL,                -- window opens
+    window_ends_at   BIGINT NOT NULL,                -- window closes (may be hours or days after it opens)
+    duration_minutes INTEGER NOT NULL,               -- each candidate's own time, from when they start
+    code             TEXT NOT NULL DEFAULT '',       -- shared 6-digit code (empty when per_candidate)
     pc_ids           TEXT NOT NULL,                  -- JSON: reserved PC ids
     cancelled        INTEGER NOT NULL DEFAULT 0,
     created_by       TEXT NOT NULL,
     created_at       BIGINT NOT NULL
   );
+  ALTER TABLE exams ADD COLUMN IF NOT EXISTS per_candidate INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE exams ADD COLUMN IF NOT EXISTS window_ends_at BIGINT;
+  UPDATE exams SET window_ends_at = starts_at + duration_minutes * 60000 WHERE window_ends_at IS NULL;
   ALTER TABLE sessions ADD COLUMN IF NOT EXISTS exam_id BIGINT REFERENCES exams(id) ON DELETE SET NULL;
+  ALTER TABLE sessions ADD COLUMN IF NOT EXISTS exam_url TEXT;
 `;
 
 function toPg(sql) {

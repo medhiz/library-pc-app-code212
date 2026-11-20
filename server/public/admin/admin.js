@@ -1147,10 +1147,13 @@
       e.preventDefault();
       const start = f.elements.start.value ? new Date(f.elements.start.value).getTime() : NaN;
       if (!Number.isFinite(start)) return toast('Choose a start time.', true);
+      const until = f.elements.until.value ? new Date(f.elements.until.value).getTime() : null;
+      if (until !== null && until <= start) return toast('"Open until" must be after the start time.', true);
       if (!examPcSel.size) return toast('Choose at least one PC.', true);
       const body = {
         title: f.elements.title.value, url: f.elements.url.value, lockdown: f.elements.lockdown.value,
-        startsAt: start, durationMinutes: Number(f.elements.duration.value),
+        startsAt: start, windowEndsAt: until, durationMinutes: Number(f.elements.duration.value),
+        perCandidate: f.elements.perCandidate.checked,
         allowed: f.elements.lockdown.value === 'sites' ? f.elements.allowed.value.split('\n').map((x) => x.trim()).filter(Boolean) : [],
         candidates: f.elements.candidates.value.split('\n').map((x) => x.trim()).filter(Boolean),
         pcIds: [...examPcSel],
@@ -1159,7 +1162,10 @@
         const ex = await api('POST', '/api/admin/exams', body);
         f.reset(); examPcSel.clear(); $('#allowedRow').hidden = true; if (examPcViewMode === 'map') renderExamMap(); else renderExamPcList();
         await loadExams();
-        await ask(`Exam created — code ${ex.code}`, [{ type: 'note', label: `Candidates type ${ex.code} at any of the ${ex.pcIds.length} reserved PC(s) during the exam to open "${ex.title}". The code is also shown in the list below.` }], 'OK');
+        const note = ex.perCandidate
+          ? `Each candidate has their own 6-digit code (shown in the list below). They type it at any of the ${ex.pcIds.length} reserved PC(s) to open "${ex.title}" for ${ex.durationMinutes} min.`
+          : `Candidates type ${ex.code} at any of the ${ex.pcIds.length} reserved PC(s) to open "${ex.title}" for ${ex.durationMinutes} min each. The code is also shown in the list below.`;
+        await ask(ex.perCandidate ? 'Exam created — per-candidate codes' : `Exam created — code ${ex.code}`, [{ type: 'note', label: note }], 'OK');
       }, 'Exam created');
     };
   }
@@ -1172,12 +1178,15 @@
       const pcs = byName(e.pcIds);
       const live = e.status === 'scheduled' || e.status === 'active';
       const lock = { locked: 'Locked to the exam page', sites: 'Exam page + allowed sites', free: 'Free desktop' }[e.lockdown];
+      const sameDay = new Date(e.startsAt).toDateString() === new Date(e.windowEndsAt).toDateString();
+      const windowTxt = `${examDT(e.startsAt)} → ${sameDay ? hm(e.windowEndsAt) : examDT(e.windowEndsAt)}`;
+      const cand = (c) => `${esc(c.name)}${c.email ? ` &lt;${esc(c.email)}&gt;` : ''}${e.perCandidate && c.code ? ` <b class="examcandcode">${esc(c.code)}</b>` : ''}${c.url ? ` <a href="${esc(c.url)}" target="_blank" rel="noopener">link</a>` : ''}${c.used ? ' <span class="muted">✓ used</span>' : ''}`;
       return `<div class="examrow ${e.status}">
         <div class="examrow-main">
           <div><strong>${esc(e.title)}</strong> <span class="tag ${e.status === 'active' ? 'exam' : e.status === 'cancelled' || e.status === 'done' ? 'offline' : 'reserved'}">${EXAM_STATUS[e.status]}</span></div>
-          <div class="muted small">${examDT(e.startsAt)} · ${e.durationMinutes} min · ${esc(lock)} · <a href="${esc(e.url)}" target="_blank" rel="noopener">exam link</a></div>
+          <div class="muted small">${windowTxt} · <strong>${e.durationMinutes} min</strong> each · ${esc(lock)}${e.perCandidate ? ' · own code per candidate' : ''} · <a href="${esc(e.url)}" target="_blank" rel="noopener">exam link</a></div>
           <div class="muted small">${pcs.length} PC(s): ${esc(pcs.join(', '))}</div>
-          ${e.candidates.length ? `<div class="muted small">Candidates: ${e.candidates.map((c) => esc(c.name) + (c.email ? ` &lt;${esc(c.email)}&gt;` : '')).join(', ')}</div>` : ''}
+          ${e.candidates.length ? `<div class="examcands">${e.candidates.map((c) => `<span class="examcand${c.used ? ' used' : ''}">${cand(c)}</span>`).join('')}</div>` : ''}
         </div>
         <div class="examrow-side">
           ${e.code ? `<div class="examcode" title="Candidates type this at the PC">${esc(e.code)}</div>` : ''}

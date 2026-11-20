@@ -343,7 +343,7 @@ class Library extends EventEmitter {
     if (st.exam) {
       // Held for an exam: before the window show a countdown + keypad; once a candidate has started, open the exam.
       const open = !!(st.session && st.session.exam_id);
-      out.exam = this.examPayload(st.exam, open ? 'open' : (t >= st.exam.starts_at ? 'ready' : 'waiting'), t);
+      out.exam = this.examPayload(st.exam, open ? 'open' : (t >= st.exam.starts_at ? 'ready' : 'waiting'), { session: open ? st.session : null });
     }
     if (st.session) {
       const u = st.session.user_id ? await this.getUser(st.session.user_id) : null;
@@ -718,19 +718,22 @@ class Library extends EventEmitter {
     if (f && f.lockedUntil > t) throw new AppError('locked', `Too many wrong codes. Try again in ${Math.ceil((f.lockedUntil - t) / 1000)} s.`);
     const digits = typeof code === 'string' && /^\d{6}$/.test(code);
     const r = await this.pendingReservationForPc(pcId);
-    // Exam PC (no normal reservation): accept the shared exam code once the exam window has started.
+    // Exam PC (no normal reservation): accept the exam code once the window has started.
     const exam = r ? null : await this.examForPc(pcId, t);
     if (exam) {
       const open = t >= exam.starts_at && t < this.examWindowEnd(exam);
-      const ok = open && digits && crypto.timingSafeEqual(Buffer.from(code), Buffer.from(exam.code));
-      if (!ok) {
+      const m = open ? this.examCodeMatch(exam, code) : { ok: false };
+      if (!m.ok) {
         const nf = { fails: (f && f.lockedUntil > t - MIN ? f.fails : 0) + 1, lockedUntil: 0 };
         if (nf.fails >= 5) { nf.lockedUntil = t + MIN; nf.fails = 0; }
         this.codeFails.set(pcId, nf);
-        throw new AppError('bad_code', open ? 'That exam code is not right. Ask the person running the exam.' : `The exam has not started yet (starts at ${new Date(exam.starts_at).toLocaleTimeString()}).`);
+        const msg = !open ? `The exam has not started yet (opens ${new Date(exam.starts_at).toLocaleString()}).`
+          : m.used ? 'This exam code has already been used.'
+            : 'That exam code is not right. Ask the person running the exam.';
+        throw new AppError('bad_code', msg);
       }
       this.codeFails.delete(pcId);
-      return this.startExamSession(pcId, exam);
+      return this.startExamSession(pcId, exam, m.candidate);
     }
     const ok = r && digits && crypto.timingSafeEqual(Buffer.from(code), Buffer.from(r.code));
     if (!ok) {

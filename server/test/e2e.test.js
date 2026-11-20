@@ -1473,7 +1473,7 @@ test('exams: a super admin reserves PCs, candidates enter one code during the wi
   const code = created.body.code;
   assert.match(code, /^\d{6}$/);
   assert.deepEqual(created.body.allowed.sort(), ['calc.example.org', 'dictionary.example.org']);
-  assert.deepEqual(created.body.candidates, [{ name: 'Sara Ait', email: 'sara@example.org' }, { name: 'Omar', email: 'omar@example.org' }]);
+  assert.deepEqual(created.body.candidates, [{ name: 'Sara Ait', email: 'sara@example.org', used: false }, { name: 'Omar', email: 'omar@example.org', used: false }]);
 
   // The reserved PC is held: a normal patron is never sent to it, and the PC shows exam mode.
   await until(() => examPc.view().state === 'exam');
@@ -1515,4 +1515,58 @@ test('exams: before the start time the code is refused with a "not started yet" 
   assert.match(r.error, /not started yet/i);
   await sup('POST', `/api/admin/exams/${ex.body.id}/cancel`);
   await until(() => pc.view().state !== 'exam');
+});
+
+
+test('exams: multi-day window with a per-candidate duration – each sitting ends after the duration, not at the window end', async () => {
+  const sup = await login('admin@library.org');
+  const pc = pcs.find((p) => p.view().state === 'free' && srv.library.online.has(p.cfg.pcId));
+  const t0 = srv.library.now();
+  const windowEnd = t0 + 2 * 24 * 60 * 60000; // open for two days
+  const ex = await sup('POST', '/api/admin/exams', { title: 'Open all week', url: 'https://exam.example.org/w', lockdown: 'locked', startsAt: t0, windowEndsAt: windowEnd, durationMinutes: 60, pcIds: [pc.cfg.pcId] });
+  assert.equal(ex.status, 200);
+  assert.equal(ex.body.windowEndsAt, windowEnd);
+  await until(() => pc.view().state === 'exam');
+  assert.equal((await pc.confirmCode(ex.body.code)).ok, true);
+  await until(() => pc.session);
+  const sess = await srv.db.one('SELECT ends_at FROM sessions WHERE pc_id = ? AND ended_at IS NULL', [pc.cfg.pcId]);
+  assert.equal(sess.ends_at, t0 + 60 * 60000, 'sitting ends after the 60-min duration, long before the window closes');
+  assert.ok(sess.ends_at < windowEnd);
+  await sup('POST', `/api/admin/exams/${ex.body.id}/cancel`);
+  await until(() => pc.view().state !== 'exam');
+});
+
+test('exams: per-candidate codes and per-candidate links', async () => {
+  const sup = await login('admin@library.org');
+  const pc = pcs.find((p) => p.view().state === 'free' && srv.library.online.has(p.cfg.pcId));
+  const t0 = srv.library.now();
+  const ex = await sup('POST', '/api/admin/exams', {
+    title: 'Individual', url: 'https://exam.example.org/default', lockdown: 'locked',
+    startsAt: t0, windowEndsAt: t0 + 6 * 60 * 60000, durationMinutes: 30, perCandidate: true,
+    candidates: ['Sara, sara@x.org, https://exam.example.org/sara', 'Omar <omar@x.org>'],
+    pcIds: [pc.cfg.pcId],
+  });
+  assert.equal(ex.status, 200);
+  assert.equal(ex.body.perCandidate, true);
+  assert.equal(ex.body.code, undefined, 'no shared code in per-candidate mode');
+  const [sara, omar] = ex.body.candidates;
+  assert.match(sara.code, /^\d{6}$/);
+  assert.notEqual(sara.code, omar.code);
+  assert.equal(sara.url, 'https://exam.example.org/sara');
+
+  await until(() => pc.view().state === 'exam');
+  // A wrong 6-digit code is refused; Sara's code opens HER link.
+  assert.equal((await pc.confirmCode('000000')).ok, false);
+  assert.equal((await pc.confirmCode(sara.code)).ok, true);
+  await until(() => pc.session && pc.view().exam && pc.view().exam.phase === 'open');
+  assert.equal(pc.view().exam.url, 'https://exam.example.org/sara');
+  const sess = await srv.db.one('SELECT guest_label, exam_url FROM sessions WHERE pc_id = ? AND ended_at IS NULL', [pc.cfg.pcId]);
+  assert.equal(sess.exam_url, 'https://exam.example.org/sara');
+  assert.match(sess.guest_label, /Sara/);
+  // Sara's code is now spent.
+  const list = (await sup('GET', '/api/admin/exams')).body.exams.find((e) => e.id === ex.body.id);
+  assert.equal(list.candidates.find((c) => c.code === sara.code).used, true);
+
+  await sup('POST', `/api/admin/exams/${ex.body.id}/cancel`);
+  await until(() => !pc.session && pc.view().state !== 'exam');
 });

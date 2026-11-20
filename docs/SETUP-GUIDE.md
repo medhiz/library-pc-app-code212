@@ -290,14 +290,15 @@ If the server is in the library's network but on another subnet, routers usually
 
 ### 6.8 Online exams
 A super admin can reserve PCs for an exam and lock them to the exam page.
-1. **Exams** tab → **New online exam**. Fill in the title, the **exam link** (the page candidates open), the **start time** and **duration**, and optionally the **candidates** (one per line, name and email, for example `Sara Ait, sara@school.org`). Pick the PCs — type to filter the **List**, or switch to **Map** and click PCs on the floor plan — choose the lockdown, then **Create exam**.
+1. **Exams** tab → **New online exam**. Fill in the title, the **exam link** (the page candidates open), when it **opens**, optionally **open until** (the window may last all day or several days — leave empty for a single sitting), and **minutes each candidate has** (their own time, counted from when *they* start, e.g. 60). Add the **candidates** (one per line: name and email, for example `Sara Ait, sara@school.org`). Pick the PCs — type to filter the **List**, or switch to **Map** and click PCs on the floor plan — choose the lockdown, then **Create exam**.
 2. **Lockdown** (what the PC allows during the exam):
    - **Locked to the exam page only** – a full-screen browser shows just the exam page; no address bar, no other websites, no desktop and no other programs. (Other sites and pop-ups are blocked.)
    - **The exam page plus a few allowed websites** – same locked browser, but you list extra sites candidates may open (a dictionary, a calculator…). One domain per line.
    - **Free** – the normal (restricted) desktop, with the exam page opened for the candidate.
-3. **One exam code** is shown (6 digits, teal). Give it to the candidates (or the invigilator). During the exam window a candidate types it at any reserved PC and the exam opens. Before the start time the PC shows a countdown; after the window ends the exam closes by itself.
-4. **Reserved PCs** show teal "Exam" on the floor and are **never given to other patrons** from the moment the exam is created until its window ends.
-5. **Cancel** frees the PCs and signs out anyone currently in the exam. Ending a candidate early: end their session from the PC's panel (**lock now**).
+3. **Codes.** By default **one shared code** (6 digits, teal) is shown; give it to the candidates or the invigilator. Tick **"Give each candidate their own code"** to generate a **separate code per candidate** instead — and then each candidate may also have **their own link** (add it on their line, e.g. `Sara, sara@x, https://exam/sara`); candidates without their own link use the main exam link. A per-candidate code works **once**. The codes are shown in the exam list (super admins only).
+4. During the exam window a candidate types their code at any reserved PC and the exam opens for their **own duration** (not until the window end — so in a day-long window each person still gets, say, 60 minutes). Before the window opens the PC shows a countdown; a used code, or a code entered before the window, is refused with a message. The window end always wins: a candidate who starts near the end gets only the time left.
+5. **Reserved PCs** show teal "Exam" on the floor and are **never given to other patrons** from the moment the exam is created until its window ends (which may be days later).
+6. **Cancel** frees the PCs and signs out anyone currently in the exam. Ending a candidate early: end their session from the PC's panel (**lock now**).
 - The exam link must be reachable from the PCs. For the locked modes the exam site should work in a single window (the candidate can't open new tabs or windows).
 - Exams are a **super-admin** feature; other staff can see the schedule but not the code.
 
