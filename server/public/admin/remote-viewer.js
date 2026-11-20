@@ -3,7 +3,7 @@
   'use strict';
   const L = () => window.LPC;
   const $ = (id) => document.getElementById(id);
-  let pc = null; let status = 'closed'; let control = false; let frames = 0; let fpsTimer = null;
+  let pc = null; let status = 'closed'; let control = false; let frames = 0; let fpsTimer = null; let silent = false;
   const pressed = new Set();
 
   // Browser key codes -> Windows virtual-key codes (printable characters are sent as text instead).
@@ -20,7 +20,7 @@
 
   function open(p) {
     if (pc && pc.id !== p.id) close();
-    pc = p; status = 'connecting'; control = false; frames = 0;
+    pc = p; status = 'connecting'; control = false; frames = 0; silent = false;
     $('rv').hidden = false;
     $('rvTitle').textContent = `Live screen – ${p.name}`;
     $('rvImg').hidden = true; $('rvImg').removeAttribute('src');
@@ -53,6 +53,7 @@
 
   function onMessage(m) {
     if (!pc || (m.pcId && m.pcId !== pc.id)) return;
+    if (m.silent && !silent) { silent = true; $('rvTitle').textContent = `Live screen – ${pc.name} · silent (the patron is not told)`; }
     if (m.type === 'remote_frame') {
       frames++;
       const img = $('rvImg');

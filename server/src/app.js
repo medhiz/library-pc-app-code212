@@ -119,7 +119,14 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
         : '')
       .replaceAll('{{ACTIVITY_NOT}}', s.activityTracking
         ? '<li>What you type, the content of documents, messages or files, full web addresses or page titles. The computers do not record your screen or keystrokes.</li>'
-        : '<li>What you do on the computer: websites, documents, messages or files. The computers do not record your screen or keystrokes.</li>');
+        : '<li>What you do on the computer: websites, documents, messages or files. The computers do not record your screen or keystrokes.</li>')
+      // Live screen view: the notice always matches the "Live screen view" setting in the dashboard.
+      .replaceAll('{{REMOTE_HELP}}', {
+        ask: '<li><strong>Help from staff:</strong> library staff can look at a computer\'s screen live, and use its mouse and keyboard, to help you or to fix the computer. While you are using a computer, we <strong>ask you first</strong> on the screen and you can say no. While staff are connected, a <strong>red bar</strong> at the top of the screen says so, with a Stop button. Nothing is recorded or saved; we only note who looked at which computer and when.</li>',
+        notify: '<li><strong>Help from staff:</strong> library staff can look at a computer\'s screen live, and use its mouse and keyboard, to help you or to fix the computer. While staff are connected, a <strong>red bar</strong> at the top of the screen says so, with a Stop button. Nothing is recorded or saved; we only note who looked at which computer and when.</li>',
+        silent: '<li><strong>Help and supervision by staff:</strong> library staff can look at a computer\'s screen live, and use its mouse and keyboard, to help you, to fix the computer or to check the computers are used according to the library rules. This can happen <strong>without a notice on the screen</strong>. Nothing is recorded or saved; we only note who looked at which computer and when.</li>',
+        off: '',
+      }[s.remoteView] ?? '');
     res.type('html').send(html);
   });
   app.get('/sw.js', (req, res) => res.set('Cache-Control', 'no-cache').sendFile(path.join(pub, 'sw.js')));

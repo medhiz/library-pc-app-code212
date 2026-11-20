@@ -1027,6 +1027,19 @@ test('live screen view: consent during a session, frames and input relayed, one 
   assert.equal(busy.remote.find((m) => m.type === 'remote_start').ask, false);
   b.cmd({ type: 'remote_stop', pcId: busy.cfg.pcId });
   await until(() => busy.remote.some((m) => m.type === 'remote_stop'));
+
+  // silent: no question and the PC is told to show no red bar; the dashboard is told it is silent.
+  await admin('PUT', '/api/admin/settings', { remoteView: 'silent' });
+  busy.remote = [];
+  b.cmd({ type: 'remote_start', pcId: busy.cfg.pcId });
+  await until(() => busy.remote.some((m) => m.type === 'remote_start'));
+  const sstart = busy.remote.find((m) => m.type === 'remote_start');
+  assert.equal(sstart.ask, false);
+  assert.equal(sstart.silent, true);
+  await until(() => last(b, busy.cfg.pcId)?.silent === true);
+  assert.ok((await srv.db.one("SELECT detail FROM audit WHERE action = 'remote.request' ORDER BY id DESC LIMIT 1")).detail.includes('silent'));
+  b.cmd({ type: 'remote_stop', pcId: busy.cfg.pcId });
+  await until(() => busy.remote.some((m) => m.type === 'remote_stop'));
   await admin('PUT', '/api/admin/settings', { remoteView: 'off' });
   b.cmd({ type: 'remote_start', pcId: busy.cfg.pcId });
   await until(() => last(b, busy.cfg.pcId)?.status === 'refused');

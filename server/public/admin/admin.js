@@ -813,7 +813,10 @@
       const el = f.elements[k]; if (!el) continue;
       if (el.type === 'checkbox') el.checked = !!v; else el.value = Array.isArray(v) ? v.join(', ') : v;
     }
+    toggleSilentWarn();
   }
+  const toggleSilentWarn = () => { const el = $('#silentWarn'); if (el) el.hidden = $('#settingsForm').elements.remoteView.value !== 'silent'; };
+  $('#settingsForm').elements.remoteView.addEventListener('change', toggleSilentWarn);
   $('#settingsForm').onsubmit = (e) => {
     e.preventDefault();
     const f = e.target; const body = {};

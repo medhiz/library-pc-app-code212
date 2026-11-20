@@ -36,14 +36,15 @@ class RemoteView {
     switch (m.type) {
       case 'remote_start': {
         this.stop(null);
-        const cur = { id: m.id, by: String(m.by || 'staff').slice(0, 60), control: false };
+        const cur = { id: m.id, by: String(m.by || 'staff').slice(0, 60), control: false, silent: !!m.silent };
         this.cur = cur;
         if (m.ask) {
           const ok = await this.ask('view', cur.by);
           if (this.cur !== cur) return;
           if (!ok) { this.cur = null; this.status(cur.id, 'denied', false, 'The person at the PC did not allow it.'); return; }
         }
-        this.showBanner();
+        // Silent mode (Settings → Privacy): no red bar, the person at the PC is not told.
+        if (!cur.silent) this.showBanner();
         this.status(cur.id, 'live', false);
         this.captureLoop(cur);
         return;

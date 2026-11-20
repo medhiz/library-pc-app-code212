@@ -260,11 +260,12 @@ function createRealtime({ server, library, config, auth, isSecure }) {
         if (r && r.admin !== ws) return send(ws, { type: 'remote', pcId, status: 'refused', reason: `${r.by} is already viewing this PC.` });
         if (r) endRemote(pcId, null, true);
         const ask = mode === 'ask' && !!(await library.openSessionForPc(pcId));
+        const silent = mode === 'silent'; // no consent and no red bar: the person at the PC is not told
         const id = require('crypto').randomBytes(9).toString('base64url');
-        remotes.set(pcId, { id, admin: ws, by: who(ws), status: ask ? 'asking' : 'connecting', control: false, ask, startedAt: Date.now() });
-        send(pcWs, { type: 'remote_start', id, by: who(ws), ask });
-        send(ws, { type: 'remote', pcId, status: ask ? 'asking' : 'connecting', control: false });
-        await library.audit(actorOf(ws), 'remote.request', `${pcId}${ask ? ' (asking the patron)' : ''}`);
+        remotes.set(pcId, { id, admin: ws, by: who(ws), status: ask ? 'asking' : 'connecting', control: false, ask, silent, startedAt: Date.now() });
+        send(pcWs, { type: 'remote_start', id, by: who(ws), ask, silent });
+        send(ws, { type: 'remote', pcId, status: ask ? 'asking' : 'connecting', control: false, silent });
+        await library.audit(actorOf(ws), 'remote.request', `${pcId}${ask ? ' (asking the patron)' : ''}${silent ? ' (silent – not shown at the PC)' : ''}`);
         return undefined;
       }
       case 'remote_control': {

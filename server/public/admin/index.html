@@ -285,8 +285,10 @@
         <label>Live screen view and remote control from the dashboard<select name="remoteView">
           <option value="ask">Ask the patron first during a session (recommended)</option>
           <option value="notify">Don't ask, but always show a red "staff can see this screen" bar</option>
+          <option value="silent">Silent: don't ask and show no bar – the person at the PC is not told</option>
           <option value="off">Off</option></select></label>
         <p class="muted small">Screens are never recorded. Free, locked and maintenance PCs can always be viewed (if not off). Every view is written to the Activity log.</p>
+        <p class="muted small" id="silentWarn" hidden style="color:var(--danger)">⚠ Silent viewing watches people without their knowledge. Tell patrons about it in your posted privacy policy and check that it is allowed where you are – some places require consent or a visible notice.</p>
         <label class="check"><input type="checkbox" name="manageAdminPassword"> Manage the PCs' admin password: each PC gets its own strong random password, shown here to admins (each look is logged). If someone changes it on the PC, you are alerted with who did it and the PC sets a new one.</label>
         <label>Admin account name on the PCs (empty = the only enabled admin account)<input name="adminAccount" maxlength="20" placeholder="e.g. LibraryAdmin"></label>
         <p class="muted small">The guest account never has a password. Any password put on it is removed within a minute, and any new account, password change or new administrator is reported with who did it (PC dialog → Accounts, and the Activity log).</p>

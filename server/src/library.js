@@ -53,8 +53,9 @@ const SETTING_KEYS = {
 // Live screen view / remote control from the dashboard:
 //   ask    – during a patron's session the patron must allow it on the PC (default)
 //   notify – no question, but the PC always shows a red "staff can see this screen" bar
+//   silent – no question and no bar: the person at the PC is not told (disclose this in your posted policy)
 //   off    – disabled
-const REMOTE_VIEW = ['ask', 'notify', 'off'];
+const REMOTE_VIEW = ['ask', 'notify', 'silent', 'off'];
 const BOOLEAN_SETTINGS = new Set(['walkupEnabled', 'extensionEnabled', 'queueEnabled', 'installPage', 'activityTracking', 'manageAdminPassword', 'taskManager']);
 
 class AppError extends Error {
@@ -151,7 +152,7 @@ class Library extends EventEmitter {
       const close = p.closingTime ?? cur.closingTime;
       for (const k of ['openingTime', 'closingTime']) if (p[k] && !validHHMM(p[k])) throw new AppError('bad_request', `${k} must be HH:MM`);
       if (open && close && open >= close) throw new AppError('bad_request', 'Opening time must be before closing time.');
-      if (p.remoteView !== undefined && !REMOTE_VIEW.includes(p.remoteView)) throw new AppError('bad_request', 'remoteView must be ask, notify or off');
+      if (p.remoteView !== undefined && !REMOTE_VIEW.includes(p.remoteView)) throw new AppError('bad_request', 'remoteView must be ask, notify, silent or off');
       for (const [k, v] of Object.entries(p)) {
         if (!SETTING_KEYS[k]) continue;
         let val = v;
