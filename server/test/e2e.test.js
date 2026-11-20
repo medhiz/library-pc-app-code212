@@ -1430,16 +1430,16 @@ test("peripherals: an unplug is written into that patron's history (PC history, 
   await srv.db.run('UPDATE pcs SET devices_baseline = ?, devices_missing = NULL WHERE id = ?', [JSON.stringify([{ key: 'Mouse|HID\LIBMOUSE', cls: 'Mouse', name: 'Library mouse' }]), pcId]);
   pc.send({ type: 'devices_status', missing: ['Mouse|HID\LIBMOUSE'] });
   await until(async () => (await srv.db.one("SELECT COUNT(*) n FROM device_events WHERE status = 'removed' AND user_id = ?", [uid])).n === 1);
+  const sid = (await srv.db.one('SELECT id FROM sessions WHERE pc_id = ? AND user_id = ? AND ended_at IS NULL', [pcId, uid])).id;
 
   const u = (await admin('GET', `/api/admin/users/${uid}`)).body;
-  const uh = u.history.find((x) => x.devices.length);
+  const uh = u.history.find((x) => x.id === sid);
   assert.equal(uh.devices[0].kind, 'Mouse');
   assert.equal(uh.devices[0].status, 'removed');
   const h = (await admin('GET', `/api/admin/pcs/${pcId}/history`)).body;
-  const hs = h.sessions.find((x) => x.devices.length);
+  const hs = h.sessions.find((x) => x.id === sid);
   assert.equal(hs.devices[0].name, 'Library mouse');
   assert.equal(hs.user.id, uid);
-  const sid = hs.id;
   assert.equal((await admin('GET', `/api/admin/sessions/${sid}/activity`)).body.devices[0].status, 'removed');
   assert.ok((await srv.db.one("SELECT detail FROM audit WHERE action = 'device.removed' ORDER BY id DESC LIMIT 1")).detail.includes("during Test User's session"));
 
@@ -1569,4 +1569,43 @@ test('exams: per-candidate codes and per-candidate links', async () => {
 
   await sup('POST', `/api/admin/exams/${ex.body.id}/cancel`);
   await until(() => !pc.session && pc.view().state !== 'exam');
+});
+
+test('exams: staff can open the exam on a reserved PC themselves (no code)', async () => {
+  const sup = await login('admin@library.org');
+  const pc = pcs.find((p) => p.view().state === 'free' && srv.library.online.has(p.cfg.pcId));
+  const t0 = srv.library.now();
+  const ex = await sup('POST', '/api/admin/exams', { title: 'Staff open', url: 'https://exam.example.org/s', lockdown: 'locked', startsAt: t0, windowEndsAt: t0 + 3 * 60 * 60000, durationMinutes: 40, pcIds: [pc.cfg.pcId] });
+  await until(() => pc.view().state === 'exam');
+  // No code needed: staff open it from the dashboard.
+  assert.equal((await sup('POST', `/api/admin/pcs/${pc.cfg.pcId}/exam-open`)).status, 200);
+  await until(() => pc.session && pc.view().exam && pc.view().exam.phase === 'open');
+  assert.equal(pc.view().exam.url, 'https://exam.example.org/s');
+  assert.ok((await srv.db.all("SELECT 1 FROM audit WHERE action = 'exam.staff_open'")).length >= 1);
+  await sup('POST', `/api/admin/exams/${ex.body.id}/cancel`);
+  await until(() => !pc.session && pc.view().state !== 'exam');
+});
+
+test('install mode: a keep-everything maintenance window the PC is told about', async () => {
+  const sup = await login('admin@library.org');
+  const adm = await login('installhelper@library.org');
+  await adm('GET', '/api/me');
+  const pc = pcs.find((p) => p.view().state === 'free' && srv.library.online.has(p.cfg.pcId));
+  pc.events = [];
+  // Needs the pcs.manage permission (installing software keeps data) – a control-only admin can't.
+  await sup('PUT', '/api/admin/staff', { email: 'installhelper@library.org', role: 'admin', permissions: ['pcs.control'] });
+  assert.equal((await adm('POST', `/api/admin/pcs/${pc.cfg.pcId}/install`, { minutes: 30 })).status, 403);
+  await sup('PUT', '/api/admin/staff', { email: 'installhelper@library.org', role: 'admin', permissions: ['pcs.manage'] });
+  assert.equal((await adm('POST', `/api/admin/pcs/${pc.cfg.pcId}/install`, { minutes: 30 })).status, 200);
+
+  await until(() => pc.events.some(([ev, m]) => ev === 'maintenance' && m.install === true)); // the PC is told it is install mode
+  const snapPc = (await sup('GET', '/api/admin/snapshot')).body.pcs.find((p) => p.id === pc.cfg.pcId);
+  assert.equal(snapPc.state, 'maintenance');
+  assert.equal(snapPc.maintenance.install, true);
+  assert.ok((await srv.db.all("SELECT 1 FROM audit WHERE action = 'pc.install_start'")).length >= 1);
+
+  await sup('POST', `/api/admin/pcs/${pc.cfg.pcId}/maintenance/end`);
+  await until(async () => (await sup('GET', '/api/admin/snapshot')).body.pcs.find((p) => p.id === pc.cfg.pcId).state !== 'maintenance');
+  assert.ok((await srv.db.all("SELECT 1 FROM audit WHERE action = 'pc.install_end'")).length >= 1);
+  await sup('DELETE', '/api/admin/staff/installhelper@library.org');
 });

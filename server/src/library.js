@@ -327,7 +327,7 @@ class Library extends EventEmitter {
       lockMessage: s.lockMessage,
       disabledReason: st.pc.disabled_reason || '',
       closedMessage: st.state === 'closed' ? this.closedMessage() : '',
-      maintenance: st.state === 'maintenance' ? { until: st.pc.maintenance_until, by: st.pc.maintenance_by } : null,
+      maintenance: st.state === 'maintenance' ? { until: st.pc.maintenance_until, by: st.pc.maintenance_by, install: !!st.pc.maintenance_install } : null,
       warnMinutes: s.warnMinutes,
       tracking: s.activityTracking,
       taskManager: s.taskManager,
@@ -926,7 +926,7 @@ class Library extends EventEmitter {
   // ---------------------------------------------------------------- maintenance mode
   inMaintenance(pc) { return !!(pc && pc.maintenance_until && pc.maintenance_until > this.now()); }
 
-  startMaintenance(pcId, { minutes = 30, until = null, by = 'staff', notifyPc = true } = {}, actor = 'staff') {
+  startMaintenance(pcId, { minutes = 30, until = null, by = 'staff', notifyPc = true, install = false } = {}, actor = 'staff') {
     return this.locked(async () => {
       const pc = await this.mustPc(pcId);
       if (pc.disabled) throw new AppError('conflict', 'This PC is out of service. Put it back in service first.');
@@ -940,9 +940,9 @@ class Library extends EventEmitter {
         await this.closeReservation(r.id, 'cancelled', actor, { skipQueue: true });
         if (r.user_id) this.fire('notify', r.user_id, { title: 'Your PC needs maintenance', body: `Sorry – ${pc.name} needs maintenance. Please scan the entrance QR code again for another computer.`, url: '/r', tag: 'reservation' });
       }
-      await this.db.run('UPDATE pcs SET maintenance_until = ?, maintenance_by = ? WHERE id = ?', [end, String(by).slice(0, 60), pcId]);
-      await this.audit(actor, 'pc.maintenance_start', `${pcId} until ${new Date(end).toISOString()} (${by})`);
-      if (notifyPc) this.fire('maintenance', pcId, end, by);
+      await this.db.run('UPDATE pcs SET maintenance_until = ?, maintenance_by = ?, maintenance_install = ? WHERE id = ?', [end, String(by).slice(0, 60), install ? 1 : 0, pcId]);
+      await this.audit(actor, install ? 'pc.install_start' : 'pc.maintenance_start', `${pcId} until ${new Date(end).toISOString()} (${by})`);
+      if (notifyPc) this.fire('maintenance', pcId, end, by, !!install);
       this.fire('pc', pcId);
       this.fire('changed');
       return { until: end };
@@ -953,8 +953,8 @@ class Library extends EventEmitter {
     return this.locked(async () => {
       const pc = await this.mustPc(pcId);
       if (!pc.maintenance_until) return false;
-      await this.db.run("UPDATE pcs SET maintenance_until = NULL, maintenance_by = '' WHERE id = ?", [pcId]);
-      await this.audit(actor, 'pc.maintenance_end', pcId);
+      await this.db.run("UPDATE pcs SET maintenance_until = NULL, maintenance_by = '', maintenance_install = 0 WHERE id = ?", [pcId]);
+      await this.audit(actor, pc.maintenance_install ? 'pc.install_end' : 'pc.maintenance_end', pcId);
       if (notifyPc) this.fire('maintenance-end', pcId);
       this.fire('pc', pcId);
       this.fire('changed');
@@ -1301,7 +1301,7 @@ class Library extends EventEmitter {
         disabled: !!pc.disabled, disabledReason: pc.disabled_reason, online,
         lastSeen: pc.last_seen, version: pc.client_version, hostname: pc.hostname, enrolled: !!pc.token_hash, tokenCreatedAt: pc.token_created_at,
         state: online || ['disabled', 'in_use', 'maintenance', 'exam'].includes(state) ? state : 'offline',
-        maintenance: state === 'maintenance' ? { until: pc.maintenance_until, by: pc.maintenance_by } : null,
+        maintenance: state === 'maintenance' ? { until: pc.maintenance_until, by: pc.maintenance_by, install: !!pc.maintenance_install } : null,
         exam: ex ? { id: ex.id, title: ex.title, startsAt: Number(ex.starts_at), endsAt: this.examWindowEnd(ex), lockdown: ex.lockdown, status: this.examStatus(ex, t), inProgress: !!(s && s.exam_id) } : null,
         session: s ? { id: s.id, user: s.user_id ? { id: s.user_id, email: s.email, name: s.user_name } : null, guestLabel: s.guest_label, startedAt: s.started_at, endsAt: s.ends_at, remainingMs: Math.max(0, s.ends_at - t), extensions: s.extensions } : null,
         reservation: r ? { id: r.id, user: r.user_id ? { id: r.user_id, email: r.email, name: r.user_name } : null, arriveBy: r.arrive_by, createdAt: r.created_at, source: r.source } : null,

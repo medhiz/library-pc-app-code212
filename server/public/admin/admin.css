@@ -473,3 +473,5 @@ label.exampc > span:nth-child(2) { font-weight: 600; margin-right: auto; }
 .examcand-row .c-del:hover { color: var(--danger); }
 #examCandAdd { margin-top: 8px; }
 @media (max-width: 640px) { .examcand-row, .examcands-edit.perc .examcand-row { grid-template-columns: 1fr auto; } .examcand-row .c-email, .examcands-edit.perc .examcand-row .c-url { grid-column: 1 / -1; } }
+
+.no-pcs-manage .manage-only { display: none !important; }

@@ -281,6 +281,9 @@
     } else if (action === 'maintenance') {
       const r = await ask(`Unlock ${label} for staff`, [{ type: 'note', label: 'Maintenance mode. PCs with a running session are skipped.' }, { name: 'minutes', label: 'Minutes', type: 'number', value: 30, min: 5 }], 'Unlock');
       if (!r) return; payload.minutes = Number(r.minutes);
+    } else if (action === 'install') {
+      const r = await ask(`Install apps on ${label}`, [{ type: 'note', label: 'The PCs unlock for staff so you can install software. Install apps for all users (use the PC\'s admin account). When you press End maintenance, nothing is wiped — the apps and changes are kept. PCs with a running session are skipped.' }, { name: 'minutes', label: 'Minutes to install', type: 'number', value: 60, min: 5 }], 'Start install mode');
+      if (!r) return; payload.minutes = Number(r.minutes);
     } else if (action === 'unlock-guest') {
       const r = await ask(`Unlock ${label} for guests`, [{ type: 'note', label: 'Each PC starts a normal timed session. PCs that are busy, reserved or offline are skipped.' }, { name: 'label', label: 'Name for the log', value: 'Guest' }, { name: 'minutes', label: 'Minutes', type: 'number', value: snap.settings.sessionMinutes, min: 1 }], 'Unlock');
       if (!r) return; payload.minutes = Number(r.minutes); payload.label = r.label;
@@ -365,8 +368,16 @@
         <dt>Booked</dt><dd>${hm(p.reservation.createdAt)}</dd><dt>Must start by</dt><dd>${hm(p.reservation.arriveBy)}</dd></dl>
         <div class="actions"><button class="btn danger small" data-a="cancel">Cancel reservation</button></div>`;
     } else if (p.maintenance) {
-      html += `<h3>Maintenance mode</h3><dl class="dl"><dt>By</dt><dd>${esc(p.maintenance.by)}</dd><dt>Until</dt><dd>${hm(p.maintenance.until)}</dd></dl>
-        <div class="actions"><button class="btn danger small" data-a="maint-end">End maintenance (log off &amp; wipe)</button></div>`;
+      html += `<h3>${p.maintenance.install ? 'Install mode' : 'Maintenance mode'}</h3><dl class="dl"><dt>By</dt><dd>${esc(p.maintenance.by)}</dd><dt>Until</dt><dd>${hm(p.maintenance.until)}</dd></dl>
+        ${p.maintenance.install ? '<p class="muted small">Install apps for all users (the PC\'s admin account). Ending this keeps everything — nothing is wiped.</p>' : ''}
+        <div class="actions"><button class="btn danger small" data-a="maint-end">${p.maintenance.install ? 'Finish install (keep everything)' : 'End maintenance (log off &amp; wipe)'}</button></div>`;
+    } else if (p.exam) {
+      const ex = p.exam;
+      const lock = { locked: 'Locked to the exam page', sites: 'Exam page + allowed sites', free: 'Free desktop + exam' }[ex.lockdown];
+      html += `<h3>⚠ Reserved for an exam</h3>
+        <dl class="dl"><dt>Exam</dt><dd>${esc(ex.title)}</dd><dt>Window</dt><dd>${ex.status === 'scheduled' ? `opens ${dt(ex.startsAt)}` : `open until ${dt(ex.endsAt)}`}</dd><dt>On the PC</dt><dd>${esc(lock)}</dd></dl>
+        <p class="muted small">Candidates open it with their exam code. You can still use this PC — unlocking below asks whether to open the exam or use it without.</p>
+        ${ex.status === 'active' && p.online ? '<div class="actions"><button class="btn small" data-a="exam-open">▶ Open the exam now</button></div>' : ''}`;
     }
     // Who used this PC (near the top: click a person for their history, "Apps & sites" for what they used)
     html += `<h3>Who used this PC <span class="muted" id="pcHistCount">${pcHist.id === p.id && pcHist.data ? `(${pcHist.data.total})` : ''}</span></h3>
@@ -383,8 +394,9 @@
     html += `<h3>Lock / unlock</h3><div class="actions">
       ${unlocked ? `<button class="btn danger small" data-a="lock">🔒 Lock now</button>` : `<span class="tag ${p.disabled ? 'disabled' : 'free'}">🔒 Locked</span>`}
       ${!unlocked && !p.disabled ? `<button class="btn small" data-a="start" ${p.online ? '' : 'disabled title="The PC is offline"'}>Unlock for a guest…</button>
-        <button class="btn secondary small" data-a="maint" ${p.online ? '' : 'disabled title="The PC is offline"'}>Unlock for staff…</button>` : ''}
-      </div>${!unlocked && !p.disabled ? '<p class="muted small">Guest: a normal timed session (for patrons without a Google account). Staff: maintenance mode – patrons can\'t get the PC until it ends, then it logs off and is wiped.</p>' : ''}`;
+        <button class="btn secondary small" data-a="maint" ${p.online ? '' : 'disabled title="The PC is offline"'}>Unlock for staff…</button>
+        <button class="btn secondary small manage-only" data-a="install" ${p.online ? '' : 'disabled title="The PC is offline"'}>Install apps…</button>` : ''}
+      </div>${!unlocked && !p.disabled ? '<p class="muted small">Guest: a normal timed session. Staff: maintenance (wiped when it ends). Install apps: keep everything you add (nothing wiped).</p>' : ''}`;
     // Peripherals (only the library's own, registered while the PC was free)
     const dv = p.devices || { registered: null, list: [], missing: [] };
     const missKinds = new Map(); for (const m of dv.missing) missKinds.set(`${m.kind}|${m.name}`, (missKinds.get(`${m.kind}|${m.name}`) || 0) + 1);
@@ -534,8 +546,15 @@
       case 'end': if (await confirmBox(`End the session on PC #${p.number}? The patron is logged out and the PC is wiped.`)) act(() => api('POST', `${base}/end`), 'Session ended'); return;
       case 'cancel': if (await confirmBox('Cancel this reservation?')) act(() => api('POST', `${base}/cancel-reservation`), 'Reservation cancelled'); return;
       case 'start': {
+        if (p.exam && !await confirmBox(`This PC is reserved for the exam "${p.exam.title}". Open a normal guest session anyway (no exam)?`)) return;
         const r = await ask(`Unlock PC #${p.number}`, [{ name: 'label', label: 'Patron name or card number (for the log)', value: 'Guest' }, { name: 'minutes', label: 'Minutes', type: 'number', value: snap.settings.sessionMinutes, min: 1 }], 'Unlock');
         if (r) act(() => api('POST', `${base}/start`, { label: r.label, minutes: Number(r.minutes) }), 'PC unlocked');
+        return;
+      }
+      case 'exam-open': if (await confirmBox(`Open the exam "${p.exam.title}" on PC #${p.number} now? It opens the exam page for the full per-candidate time.`)) act(() => api('POST', `${base}/exam-open`), 'Exam opened'); return;
+      case 'install': {
+        const r = await ask(`Install apps on PC #${p.number}`, [{ type: 'note', label: 'The PC unlocks for staff so you can install software. Install apps for all users (use the PC\'s admin account). When you finish, nothing is wiped — the apps and changes are kept.' }, { name: 'minutes', label: 'Minutes to install', type: 'number', value: 60, min: 5 }], 'Start install mode');
+        if (r) act(() => api('POST', `${base}/install`, { minutes: Number(r.minutes) }), 'Install mode started');
         return;
       }
       case 'message': {
@@ -552,6 +571,7 @@
       case 'token': return showToken(id, p.number);
       case 'revoke': if (await confirmBox(`Revoke PC #${p.number}'s device token? It disconnects and can't reconnect until it is enrolled again.`)) act(() => api('DELETE', `${base}/token`), 'Token revoked'); return;
       case 'maint': {
+        if (p.exam && !await confirmBox(`This PC is reserved for the exam "${p.exam.title}". Open a staff session anyway (no exam)?`)) return;
         const r = await ask(`Maintenance mode on PC #${p.number}`, [{ type: 'note', label: 'The PC unlocks for staff now. When maintenance ends, it logs off and is wiped.' }, { name: 'minutes', label: 'Minutes', type: 'number', value: 30, min: 5 }], 'Start');
         if (r) act(() => api('POST', `${base}/maintenance`, { minutes: Number(r.minutes) }), 'Maintenance mode started');
         return;

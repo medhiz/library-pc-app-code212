@@ -290,6 +290,8 @@ const SCHEMA = `
   UPDATE exams SET window_ends_at = starts_at + duration_minutes * 60000 WHERE window_ends_at IS NULL;
   ALTER TABLE sessions ADD COLUMN IF NOT EXISTS exam_id BIGINT REFERENCES exams(id) ON DELETE SET NULL;
   ALTER TABLE sessions ADD COLUMN IF NOT EXISTS exam_url TEXT;
+  -- Install/software mode: a maintenance window that keeps everything (no wipe) and keeps apps installed.
+  ALTER TABLE pcs ADD COLUMN IF NOT EXISTS maintenance_install INTEGER NOT NULL DEFAULT 0;
 `;
 
 function toPg(sql) {

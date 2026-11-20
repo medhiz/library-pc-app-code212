@@ -50,7 +50,7 @@ class Agent extends EventEmitter {
     c.on('session-end', (e) => this.endFlow(e.reason, e));
     c.on('warning', (m) => this.sendUi({ type: 'notice', ...this.warningNotice(m) }));
     c.on('message', (text) => this.sendUi({ type: 'notice', title: 'Message from library staff', text, level: 'info' }));
-    c.on('maintenance', (m) => this.startMaintenance(m.until, m.by, false));
+    c.on('maintenance', (m) => this.startMaintenance(m.until, m.by, false, m.install));
     c.on('maintenance-end', () => this.endMaintenance('staff (remote)', false));
     c.on('command', (cmd) => this.runCommand(cmd));
     c.on('remote', (m) => this.onRemote(m));
@@ -237,7 +237,7 @@ class Agent extends EventEmitter {
     return {
       ...this.client.view(),
       phase: this.phase,
-      maintenance: m ? { until: m.until, by: m.by, remainingMs: Math.max(0, m.until - this.now()) } : null,
+      maintenance: m ? { until: m.until, by: m.by, install: !!m.install, remainingMs: Math.max(0, m.until - this.now()) } : null,
       staffLockedMs: this.limiter.lockedForMs(),
     };
   }
@@ -303,7 +303,11 @@ class Agent extends EventEmitter {
           if (info) await this.reportSites(info);
           // Apps staff installed during maintenance belong to the PC: remember them so the wipe keeps them.
           if (reason === 'maintenance ended' && this.cleaner.saveAppBaseline) await this.cleaner.saveAppBaseline().catch(() => {});
-          await this.cleaner.wipeAll(); // nothing is locked now; the next sign-in wipes again
+          if (reason === 'maintenance ended' && ended.install) {
+            this.log.info('[cleanup] install mode ended: keeping everything on this PC (no wipe)');
+          } else {
+            await this.cleaner.wipeAll(); // nothing is locked now; the next sign-in wipes again
+          }
         }
       } else {
         const r = await this.cleaner.endOfSession();
@@ -452,23 +456,24 @@ class Agent extends EventEmitter {
     return { ok: true, until: this.maintenance.until };
   }
 
-  startMaintenance(until, by, report) {
+  startMaintenance(until, by, report, install = false) {
     if (!(until > this.now())) return;
-    this.maintenance = { until, by };
+    this.maintenance = { until, by, install: !!install };
     this.persistMaintenance();
-    this.log.info(`[maintenance] on until ${new Date(until).toISOString()} (${by})`);
+    this.log.info(`[maintenance] ${install ? 'install mode ' : ''}on until ${new Date(until).toISOString()} (${by})`);
     if (report) this.client.send({ type: 'maintenance_started', until, by });
     this.pushView();
   }
 
   endMaintenance(reason, report) {
     if (!this.maintenance) return;
+    const install = !!this.maintenance.install;
     this.maintenance = null;
     this.persistMaintenance();
     this.log.info(`[maintenance] off (${reason})`);
     if (report) this.client.send({ type: 'maintenance_ended', reason });
-    // Whatever was done on the patron account during maintenance is logged off and wiped too.
-    this.endFlow('maintenance ended');
+    // Normal maintenance: the account is logged off and wiped. Install mode: keep everything (the apps/changes stay).
+    this.endFlow('maintenance ended', { install });
   }
 
   persistMaintenance() {

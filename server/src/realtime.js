@@ -186,7 +186,7 @@ function createRealtime({ server, library, config, auth, isSecure }) {
 
   library.on('pc', (pcId) => { pushState(pcId); });
   library.on('end', (pcId, sessionId, reason) => enqueue(pcId, () => send(pcSockets.get(pcId), { type: 'end', sessionId, reason })));
-  library.on('maintenance', (pcId, until, by) => enqueue(pcId, () => send(pcSockets.get(pcId), { type: 'maintenance', until, by })));
+  library.on('maintenance', (pcId, until, by, install) => enqueue(pcId, () => send(pcSockets.get(pcId), { type: 'maintenance', until, by, install: !!install })));
   library.on('command', (pcId, cmd) => enqueue(pcId, () => send(pcSockets.get(pcId), cmd)));
   library.on('maintenance-end', (pcId) => enqueue(pcId, () => send(pcSockets.get(pcId), { type: 'maintenance_end' })));
   // Token rotated or revoked: drop the connection; only the new token can reconnect.

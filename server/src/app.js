@@ -247,7 +247,7 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
   admin.use(auth.requireAdmin);
   // Roles: super admins may do everything; admins only what a super admin allowed (Staff tab). Viewing is open
   // to all staff except the GET routes listed. A change that matches no rule needs a super admin.
-  const BULK_PERM = { 'revoke-token': 'pcs.manage' };
+  const BULK_PERM = { 'revoke-token': 'pcs.manage', install: 'pcs.manage' };
   const RULES = [
     ['GET', /^\/sessions\/[^/]+\/activity$/, 'activity'],
     ['GET', /^\/pcs\/[^/]+\/admin-password$/, 'passwords'],
@@ -260,7 +260,7 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
     ['*', /^\/(users\/[^/]+\/(ban|unban)|users\/[^/]+$|staff|reports\/[^/]+\/(block|dismiss))/, 'superadmin'],
     ['PUT', /^\/settings$/, 'settings'],
     ['*', /^\/pcs\/[^/]+\/admin-password\/rotate$/, 'passwords'],
-    ['*', /^\/(pcs$|pcs\/(create|count)$|pcs\/[^/]+$|pcs\/[^/]+\/(token|devices|devices\/scan)$|enrollment-codes|devices\/requests|setup\/)/, 'pcs.manage'],
+    ['*', /^\/(pcs$|pcs\/(create|count)$|pcs\/[^/]+$|pcs\/[^/]+\/(token|install|devices|devices\/scan)$|enrollment-codes|devices\/requests|setup\/)/, 'pcs.manage'],
     ['*', /^\/layouts/, 'map'],
     ['*', /^\/(display-settings|screens|assets)/, 'displays'],
     ['*', /^\/(users\/[^/]+\/limits|queue\/)/, 'patrons'],
@@ -390,9 +390,13 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
     res.json({ ok: true });
   }));
   admin.post('/pcs/:id/maintenance', h(async (req, res) => {
-    res.json(await library.startMaintenance(req.params.id, { minutes: Number(req.body.minutes) || 30, by: `dashboard (${actor(req)})` }, actor(req)));
+    res.json(await library.startMaintenance(req.params.id, { minutes: Number(req.body.minutes) || 30, install: !!req.body.install, by: `dashboard (${actor(req)})` }, actor(req)));
   }));
   admin.post('/pcs/:id/maintenance/end', h(async (req, res) => { await library.endMaintenance(req.params.id, actor(req)); res.json({ ok: true }); }));
+  // Staff open the exam on a reserved PC themselves (no code).
+  admin.post('/pcs/:id/exam-open', h(async (req, res) => res.json(await library.staffOpenExam(req.params.id, actor(req)))));
+  // Install/software mode: a maintenance window that keeps everything (no wipe) and keeps the apps installed.
+  admin.post('/pcs/:id/install', h(async (req, res) => res.json(await library.startMaintenance(req.params.id, { minutes: Number(req.body.minutes) || 60, install: true, by: `install (${actor(req)})` }, actor(req)))));
   admin.post('/broadcast', h(async (req, res) => {
     const text = String(req.body.text || '').trim();
     if (!text) throw new AppError('bad_request', 'Message is empty');
@@ -419,6 +423,7 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
     'unlock-guest': (id, b, who) => library.unlockPc(id, { mode: 'guest', minutes: b.minutes, label: b.label }, who),
     'devices-scan': (id, b, who) => library.requestDeviceScan(id, who),
     maintenance: (id, b, who) => library.startMaintenance(id, { minutes: Number(b.minutes) || 30, by: `dashboard (${who})` }, who),
+    install: (id, b, who) => library.startMaintenance(id, { minutes: Number(b.minutes) || 60, install: true, by: `dashboard (${who})` }, who),
     'end-maintenance': (id, b, who) => library.endMaintenance(id, who),
     disable: (id, b, who) => library.setDisabled(id, true, b.reason || 'Out of order', who),
     enable: (id, b, who) => library.setDisabled(id, false, '', who),

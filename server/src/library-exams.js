@@ -192,8 +192,19 @@ module.exports = function installExams(Library, AppError) {
       });
     },
 
+    /** Staff open the exam on a reserved PC themselves (no code; the default exam link). */
+    staffOpenExam(pcId, actor) {
+      return this.locked(async () => {
+        const exam = await this.examForPc(pcId);
+        if (!exam) throw new AppError('bad_request', 'No exam is reserved on this PC.');
+        if (this.now() < exam.starts_at) throw new AppError('bad_request', `The exam has not opened yet (opens ${new Date(Number(exam.starts_at)).toLocaleString()}).`);
+        await this.audit(actor, 'exam.staff_open', `${exam.title} on ${pcId}`);
+        return this.startExamSession(pcId, exam, null, { staff: true });
+      });
+    },
+
     /** Candidate typed a valid code -> start their sitting (duration from now, capped at the window end). */
-    startExamSession(pcId, examArg, candidate = null) {
+    startExamSession(pcId, examArg, candidate = null, { staff = false } = {}) {
       return this.locked(async () => {
         const t = this.now();
         const exam = await this.getExam(examArg.id); // fresh (candidate "used" flags)
@@ -201,8 +212,8 @@ module.exports = function installExams(Library, AppError) {
         if (await this.openSessionForPc(pcId)) throw new AppError('pc_busy', 'This computer is already in use.');
         const windowEnd = this.examWindowEnd(exam);
         if (t >= windowEnd) throw new AppError('exam_over', 'This exam has ended.');
-        let examUrl = exam.url; let who = '';
-        if (exam.per_candidate) {
+        let examUrl = exam.url; let who = staff ? 'opened by staff' : '';
+        if (exam.per_candidate && !staff) {
           const cands = parse(exam.candidates, []);
           const c = candidate ? cands.find((x) => x.code === candidate.code) : null;
           if (!c) throw new AppError('bad_code', 'That exam code is not valid.');

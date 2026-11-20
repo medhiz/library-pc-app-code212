@@ -170,8 +170,8 @@ class PcClient extends EventEmitter {
       case 'message':
         this.emit('message', String(msg.text || ''));
         break;
-      case 'maintenance':        // staff started maintenance mode (dashboard or admin QR scan)
-        this.emit('maintenance', { until: Number(msg.until), by: String(msg.by || 'staff') });
+      case 'maintenance':        // staff started maintenance / install mode (dashboard or admin QR scan)
+        this.emit('maintenance', { until: Number(msg.until), by: String(msg.by || 'staff'), install: !!msg.install });
         break;
       case 'maintenance_end':
         this.emit('maintenance-end', { by: String(msg.by || 'staff') });

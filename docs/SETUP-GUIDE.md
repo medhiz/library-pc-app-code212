@@ -301,6 +301,15 @@ A super admin can reserve PCs for an exam and lock them to the exam page.
 6. **Cancel** frees the PCs and signs out anyone currently in the exam. Ending a candidate early: end their session from the PC's panel (**lock now**).
 - The exam link must be reachable from the PCs. For the locked modes the exam site should work in a single window (the candidate can't open new tabs or windows).
 - Exams are a **super-admin** feature; other staff can see the schedule but not the code.
+- **Staff can use a reserved PC too.** On the dashboard, open the PC's panel: it shows a notice about the exam. "Unlock for a guest" / "Unlock for staff" asks you to confirm (you're opening it without the exam), or use **▶ Open the exam now** to open the exam on that PC yourself (no code needed).
+
+### 6.9 Install software on a PC (keep the apps)
+To add programs to a PC so they are **not wiped**:
+1. **Floor** tab → **Select PCs** → pick the PC(s) on the map → **Install apps…** (or a single PC's panel → **Install apps…**). This needs the *Add/remove PCs* permission (super admins always have it).
+2. The PC unlocks for staff. **Install the software for all users** — sign in with (or elevate using) the PC's **admin account** (its password is in the PC panel, *Accounts → Show admin password*). Apps installed for all users live outside the guest account, so the per-session wipe never touches them.
+3. Press **Finish install** (the panel) or **End maintenance**. **Nothing is wiped** — the apps and changes are kept, and the PC goes back to normal for patrons.
+- Difference from plain maintenance: normal *maintenance* logs off and **wipes** at the end; *install mode* **keeps everything**.
+- Apps from the Microsoft Store that you add are remembered automatically too, so later sessions keep them.
 
 ### 6.7 Staff roles: super admins and admins
 - **Super admins** can do everything: change settings, manage PCs, **block and unblock patrons, delete patron data**, and add or remove staff. The accounts in `ADMIN_EMAILS` are always super admins. Others can be made super admins in the **Staff** tab.
