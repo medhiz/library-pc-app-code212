@@ -322,7 +322,7 @@ Two ways:
 1. **From the dashboard** (super admin): the PC's panel → **Uninstall Library PC…** (type the PC name to confirm). The PC must be on.
 2. **At the PC with a code** (works offline): a super admin sets a secret **uninstall code** in **Staff → PC uninstall code**. Typing that code into the **staff-password box** on a PC's lock screen removes the Library PC software from that computer. The code is stored on each PC, so it works even when the PC can't reach the server. Change or clear it any time in the dashboard.
 
-Uninstalling turns off the guest auto-sign-in and removes the app and its service; the PC returns to a normal Windows sign-in. (The guest account and its leftover settings can then be cleaned up or the PC re-imaged.) Every uninstall is written to the Activity log. Keep the uninstall code secret — anyone who types it at a PC removes the software there.
+**No other uninstall.** The ordinary Windows **Uninstall** button (Settings → Apps, Control Panel) is **disabled** for Library PC, and patrons are standard (non-admin) users who can't uninstall it, so these are the only ways to remove it. (A computer administrator can still remove it from a command line with `msiexec /x` — that is how the dashboard and the code do it.) Uninstalling turns off the guest auto-sign-in and removes the app and its service; the PC returns to a normal Windows sign-in. (The guest account and its leftover settings can then be cleaned up or the PC re-imaged.) Every uninstall is written to the Activity log. Keep the uninstall code secret — anyone who types it at a PC removes the software there.
 - Apps from the Microsoft Store that you add are remembered automatically too, so later sessions keep them.
 
 ### 6.7 Staff roles: super admins and admins

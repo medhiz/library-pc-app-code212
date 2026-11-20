@@ -42,7 +42,10 @@
     <Property Id="CAFILE" Secure="yes" />
     <Property Id="ARPNOMODIFY" Value="1" />
     <Property Id="ARPNOREPAIR" Value="1" />
-    <Property Id="ARPCOMMENTS" Value="Removing this program unlocks the library PC. Remove only as an administrator." />
+    <!-- No Uninstall button in Settings / Control Panel: Library PC is removed only from the dashboard, with the
+         uninstall code at the PC, or by an administrator running msiexec /x (ARPNOREMOVE is UI-only). -->
+    <Property Id="ARPNOREMOVE" Value="1" />
+    <Property Id="ARPCOMMENTS" Value="Remove only from the Library dashboard or with the uninstall code. Administrators can run: msiexec /x this product." />
 
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramFiles64Folder">

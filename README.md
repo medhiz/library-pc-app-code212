@@ -22,7 +22,7 @@ Manages a configurable number of Windows PCs (currently about 200). Patrons sign
 | Deliverable | Where |
 |---|---|
 | Source: server, Windows client, admin dashboard | `server/`, `client/`, `server/public/admin/` |
-| Client installer (MSI) for Group Policy or script deployment | `release/LibraryPC-1.13.0.msi` (per-machine x64). Rebuild with `client/installer/build-msi.ps1` (WiX 3.11+) → `client/dist/LibraryPC-<version>.msi`. Source: [client/installer/LibraryPC.wxs](client/installer/LibraryPC.wxs). Mass deployment: Group Policy Software Installation + [ADMX template](client/installer/admx/LibraryPC.admx), or [deploy/deploy-msi.ps1](deploy/deploy-msi.ps1) |
+| Client installer (MSI) for Group Policy or script deployment | `release/LibraryPC-1.14.0.msi` (per-machine x64). Rebuild with `client/installer/build-msi.ps1` (WiX 3.11+) → `client/dist/LibraryPC-<version>.msi`. Source: [client/installer/LibraryPC.wxs](client/installer/LibraryPC.wxs). Mass deployment: Group Policy Software Installation + [ADMX template](client/installer/admx/LibraryPC.admx), or [deploy/deploy-msi.ps1](deploy/deploy-msi.ps1) |
 | Setup guide (Google OAuth, server, client installation, Group Policy) | [docs/SETUP-GUIDE.md](docs/SETUP-GUIDE.md) |
 | Privacy notice for users | [docs/PRIVACY-NOTICE.md](docs/PRIVACY-NOTICE.md) (printable), and live at `/privacy` on the server, with the current retention period filled in |
 
