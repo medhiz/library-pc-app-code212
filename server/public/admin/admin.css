@@ -423,3 +423,8 @@ button.pc.has-alert { animation: alertglow 1.6s ease-in-out infinite alternate; 
 .dev-dialog .ok { color: #22c55e; font-weight: 650; }
 @keyframes devpop { from { transform: scale(.94); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .dev-dialog { animation: none; } }
+
+/* ---------- collapsed lists: first 10 rows + "Show more" ---------- */
+.collapsy:not(.open) > table tbody > tr:nth-child(n+11) { display: none; }
+.collapsy > .showmore { margin: 8px 10px 2px; }
+.collapsy.open > .showmore { display: none; }

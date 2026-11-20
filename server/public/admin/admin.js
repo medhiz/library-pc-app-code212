@@ -13,7 +13,13 @@
 
   let snap = null; let snapAt = 0; let filter = 'all'; let openPc = null; let openUser = null;
   let backToPc = null;                                            // patron opened from a PC's history: "←" goes back
-  const pcHist = { id: null, at: 0, data: null, loading: false }; // "Who used this PC" (cached, refreshed every 20 s)
+  const pcHist = { id: null, at: 0, data: null, loading: false, expandedId: null }; // "Who used this PC" (cached, refreshed every 20 s)
+  // "Show more" on any collapsed list reveals the rest; for the auto-refreshing PC history, remember it stays open.
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('.showmore'); if (!b) return;
+    const box = b.closest('.collapsy'); if (box) box.classList.add('open');
+    if (box && box.closest('#pcHist')) pcHist.expandedId = openPc;
+  });
   const pcAcc = { id: null, at: 0, data: null, loading: false };  // accounts + account changes of the open PC
   let adminWs = null;
   const wsSend = (msg) => { if (adminWs && adminWs.readyState === 1) { adminWs.send(JSON.stringify(msg)); return true; } return false; };
@@ -435,18 +441,26 @@
     } catch { /* retry next render */ } finally { pcAcc.loading = false; }
   }
 
+  // Show only the first 10 rows of a table, with a "Show more" button that reveals the rest (CSS hides rows 11+).
+  function collapsible(tableHtml, count, { open = false, noun = 'rows' } = {}) {
+    if (count <= 10) return tableHtml;
+    return `<div class="collapsy${open ? ' open' : ''}">${tableHtml}<button type="button" class="btn secondary small showmore">Show all ${count} ${noun}</button></div>`;
+  }
+
   function pcHistHtml(pcId) {
     if (pcHist.id !== pcId || Date.now() - pcHist.at > 20_000) loadPcHist(pcId);
     if (pcHist.id !== pcId || !pcHist.data) return '<p class="muted small" style="padding:8px 10px;margin:0">Loading…</p>';
     const rows = pcHist.data.sessions;
     if (!rows.length) return '<p class="muted small" style="padding:8px 10px;margin:0">Nobody has used this PC yet.</p>';
     const day = (t) => new Date(Number(t)).toLocaleDateString([], { day: 'numeric', month: 'short' });
-    return `<table><thead><tr><th>When</th><th>Who</th><th>Min</th><th>Ended by</th><th></th></tr></thead><tbody>${rows.map((r) => {
+    const table = `<table><thead><tr><th>When</th><th>Who</th><th>Min</th><th>Ended by</th><th></th></tr></thead><tbody>${rows.map((r) => {
       const mins = r.endedAt ? Math.round((r.endedAt - r.startedAt) / 60000) : null;
       const who = r.user ? `<button class="linkbtn" data-openuser="${r.user.id}" title="${esc(r.user.email)}">${esc(r.user.name || r.user.email)}</button>`
         : `<button class="linkbtn muted" data-activity="${r.id}" title="Guest session (no Google account): open its apps and websites">${esc(r.guestLabel || 'Guest')}</button>`;
       return `<tr><td>${day(r.startedAt)} ${hm(r.startedAt)}</td><td>${who}${devTags(r.devices)}</td><td>${mins === null ? '<span class="tag in_use">now</span>' : mins}${r.extensions ? ` <span class="muted">+${r.extensions}×</span>` : ''}</td><td>${esc(REASON[r.endReason] || r.endReason || '')}</td><td><button class="linkbtn" data-activity="${r.id}">Apps &amp; sites</button></td></tr>`;
-    }).join('')}</tbody></table>${pcHist.data.total > rows.length ? `<p class="muted small" style="padding:6px 10px;margin:0">Last ${rows.length} of ${pcHist.data.total}. All sessions: Sessions tab or History CSV.</p>` : ''}`;
+    }).join('')}</tbody></table>`;
+    return collapsible(table, rows.length, { open: pcHist.expandedId === pcId, noun: 'sessions' })
+      + (pcHist.data.total > rows.length ? `<p class="muted small" style="padding:6px 10px;margin:0">Last ${rows.length} of ${pcHist.data.total}. All sessions: Sessions tab or History CSV.</p>` : '');
   }
   async function loadPcHist(pcId) {
     if (pcHist.loading === pcId) return;
@@ -469,14 +483,16 @@
     $('#drawer').hidden = false;
     $('#dTitle').innerHTML = `${backBtn}Apps &amp; sites`;
     const who = s.user ? `${esc(s.user.name || s.user.email)} <span class="muted">${esc(s.user.email)}</span>` : esc(s.guestLabel || 'Guest');
+    const appsTable = `<table><tbody>${d.apps.map((a) => `<tr><td>${esc(a.name)}</td><td style="text-align:right">${a.minutes ? `${a.minutes} min` : '<span class="muted">opened</span>'}</td></tr>`).join('') || '<tr><td class="muted">No apps recorded for this session.</td></tr>'}</tbody></table>`;
+    const sitesTable = `<table><tbody>${d.sites.map((x) => `<tr><td>${esc(x.domain)}</td><td class="muted">${x.visits} visit${x.visits === 1 ? '' : 's'}</td><td class="muted" style="text-align:right">${hm(x.first)}${x.last && x.last !== x.first ? `–${hm(x.last)}` : ''}</td></tr>`).join('') || `<tr><td class="muted">${s.endedAt ? 'No websites recorded for this session.' : 'Website names are read when the session ends.'}</td></tr>`}</tbody></table>`;
     $('#dBody').innerHTML = `<dl class="dl"><dt>PC</dt><dd>${esc(s.pcName || s.pcId)}</dd><dt>Who</dt><dd>${who}</dd>
         <dt>Session</dt><dd>${dt(s.startedAt)} – ${s.endedAt ? hm(s.endedAt) : '<span class="tag in_use">now</span>'}</dd></dl>
       <h3>Apps <span class="muted">(time in front)</span></h3>
-      <div class="hist"><table><tbody>${d.apps.map((a) => `<tr><td>${esc(a.name)}</td><td style="text-align:right">${a.minutes ? `${a.minutes} min` : '<span class="muted">opened</span>'}</td></tr>`).join('') || '<tr><td class="muted">No apps recorded for this session.</td></tr>'}</tbody></table></div>
+      <div class="hist">${collapsible(appsTable, d.apps.length, { noun: 'apps' })}</div>
       <h3>Peripherals <span class="muted">(library devices)</span></h3>
       <div class="hist"><table><tbody>${(d.devices || []).map((x) => `<tr><td>${x.status === 'removed' ? '⚠' : '✓'} ${esc(x.kind)} – ${esc(x.name)}</td><td class="${x.status === 'removed' ? '' : 'muted'}">${x.status === 'removed' ? 'unplugged' : 'plugged back in'}</td><td class="muted" style="text-align:right">${hm(x.at)}</td></tr>`).join('') || '<tr><td class="muted">Nothing was unplugged during this session.</td></tr>'}</tbody></table></div>
       <h3>Websites <span class="muted">(names only)</span></h3>
-      <div class="hist"><table><tbody>${d.sites.map((x) => `<tr><td>${esc(x.domain)}</td><td class="muted">${x.visits} visit${x.visits === 1 ? '' : 's'}</td><td class="muted" style="text-align:right">${hm(x.first)}${x.last && x.last !== x.first ? `–${hm(x.last)}` : ''}</td></tr>`).join('') || `<tr><td class="muted">${s.endedAt ? 'No websites recorded for this session.' : 'Website names are read when the session ends.'}</td></tr>`}</tbody></table></div>
+      <div class="hist">${collapsible(sitesTable, d.sites.length, { noun: 'websites' })}</div>
       <p class="muted small">${d.tracking ? `Names only – no full addresses, page titles or typing. Kept ${d.keptDays} days.` : 'Recording is turned off (Settings → Privacy). Older records are deleted after their retention period.'} This view was written to the Activity log.</p>`;
   }
 
@@ -596,6 +612,7 @@
     const now = d.now.session ? `On PC #${d.now.session.pcNumber} until ${hm(d.now.session.endsAt)}`
       : d.now.reservation ? `Reserved PC #${d.now.reservation.pcNumber}` : d.now.queue ? `#${d.now.queue.position} in the waiting line` : '–';
     const num = (v) => (v === null || v === undefined ? '' : v);
+    const histTable = `<table><thead><tr><th>PC</th><th>Started</th><th>Min</th><th>Ended by</th><th></th></tr></thead><tbody>${d.history.map((r) => `<tr><td>${r.pc_name ? `<button class="linkbtn" data-openpc="${esc(r.pc_id)}" title="${esc(r.pc_zone || '')}">${esc(r.pc_name)}</button>` : `<span class="muted">${esc(r.pc_id)} (removed)</span>`}${devTags(r.devices)}</td><td>${dt(r.started_at)}</td><td>${r.ended_at ? Math.round((r.ended_at - r.started_at) / 60000) : '<span class="tag in_use">now</span>'}${r.extensions ? ` <span class="muted">+${r.extensions}×</span>` : ''}</td><td>${esc(REASON[r.end_reason] || r.end_reason || '')}</td><td><button class="linkbtn" data-activity="${r.id}">Apps &amp; sites</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">No sessions yet.</td></tr>'}</tbody></table>`;
     $('#dBody').innerHTML = `
       <dl class="dl">
         <dt>Email</dt><dd>${esc(u.email)}</dd>
@@ -608,9 +625,7 @@
         ${kpi(`${T.sessionsToday}<small>/${L.dailyMaxSessions || '∞'}</small>`, 'Sessions today')}${kpi(`${T.minutesToday}<small>/${L.dailyLimitMinutes || '∞'}</small>`, 'Minutes today')}${kpi(T.sessionsLast30Days, 'Last 30 days')}
       </div>
       <h3>History <span class="muted">(last ${d.history.length})</span></h3>
-      <div class="hist"><table><thead><tr><th>PC</th><th>Started</th><th>Min</th><th>Ended by</th><th></th></tr></thead><tbody>
-        ${d.history.map((r) => `<tr><td>${r.pc_name ? `<button class="linkbtn" data-openpc="${esc(r.pc_id)}" title="${esc(r.pc_zone || '')}">${esc(r.pc_name)}</button>` : `<span class="muted">${esc(r.pc_id)} (removed)</span>`}${devTags(r.devices)}</td><td>${dt(r.started_at)}</td><td>${r.ended_at ? Math.round((r.ended_at - r.started_at) / 60000) : '<span class="tag in_use">now</span>'}${r.extensions ? ` <span class="muted">+${r.extensions}×</span>` : ''}</td><td>${esc(REASON[r.end_reason] || r.end_reason || '')}</td><td><button class="linkbtn" data-activity="${r.id}">Apps &amp; sites</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">No sessions yet.</td></tr>'}
-      </tbody></table></div>
+      <div class="hist">${collapsible(histTable, d.history.length, { noun: 'sessions' })}</div>
       <h3>Daily limits for this patron</h3>
       <p class="muted">Leave empty to use the library-wide setting (${L.defaults.dailyMaxSessions || 'unlimited'} sessions, ${L.defaults.dailyLimitMinutes || 'unlimited'} minutes). 0 = unlimited for this patron.</p>
       <form class="limitform" id="limitForm">
