@@ -376,6 +376,7 @@ ipcMain.handle('extend-session', async () => {
   return r;
 });
 ipcMain.handle('staff-unlock', (_e, password, minutes) => link.request('staff_unlock', { password: String(password || ''), minutes: Number(minutes) || 30 }));
+ipcMain.handle('admin-switch', (_e, password) => link.request('admin_switch', { password: String(password || '') }));
 ipcMain.handle('end-maintenance', () => link.request('end_maintenance'));
 ipcMain.handle('dismiss-notice', () => { if (noticeWin) noticeWin.hide(); return true; });
 ipcMain.handle('timer-size', (_e, collapsed) => { if (timerWin) placeTimer(!!collapsed); });

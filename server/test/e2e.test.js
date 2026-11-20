@@ -1609,3 +1609,33 @@ test('install mode: a keep-everything maintenance window the PC is told about', 
   assert.ok((await srv.db.all("SELECT 1 FROM audit WHERE action = 'pc.install_end'")).length >= 1);
   await sup('DELETE', '/api/admin/staff/installhelper@library.org');
 });
+
+test('apps: the PC reports its apps and staff uninstall a removable one from the dashboard', async () => {
+  const sup = await login('admin@library.org');
+  const adm = await login('appshelper@library.org');
+  await adm('GET', '/api/me');
+  const pc = pcs.find((p) => p.view().state === 'free' && srv.library.online.has(p.cfg.pcId));
+  pc.cmds = []; pc.removeAllListeners('command'); pc.on('command', (m) => pc.cmds.push(m));
+  pc.send({ type: 'apps_list', apps: [
+    { name: '5319275A.WhatsAppDesktop', removable: true },
+    { name: 'Microsoft.WindowsCalculator', removable: false },
+    { name: 'bad name!', removable: true }, // ignored (invalid)
+  ] });
+  await until(async () => !!(await sup('GET', `/api/admin/pcs/${pc.cfg.pcId}/apps`)).body.apps);
+  const a = (await sup('GET', `/api/admin/pcs/${pc.cfg.pcId}/apps`)).body;
+  assert.equal(a.apps.length, 2, 'invalid name dropped');
+  assert.equal(a.apps.find((x) => x.name.includes('WhatsApp')).removable, true);
+
+  // A Windows app cannot be removed; a removable one sends an uninstall command to the PC.
+  assert.equal((await sup('POST', `/api/admin/pcs/${pc.cfg.pcId}/apps/remove`, { name: 'Microsoft.WindowsCalculator' })).status, 400);
+  assert.equal((await sup('POST', `/api/admin/pcs/${pc.cfg.pcId}/apps/remove`, { name: '5319275A.WhatsAppDesktop' })).status, 200);
+  await until(() => pc.cmds.some((m) => m.type === 'app_remove' && m.name === '5319275A.WhatsAppDesktop'));
+  assert.ok((await srv.db.all("SELECT 1 FROM audit WHERE action = 'app.remove'")).length >= 1);
+
+  // Needs the Add/remove-PCs permission: a control-only admin can look but not uninstall or refresh.
+  await sup('PUT', '/api/admin/staff', { email: 'appshelper@library.org', role: 'admin', permissions: ['pcs.control'] });
+  assert.equal((await adm('GET', `/api/admin/pcs/${pc.cfg.pcId}/apps`)).status, 200);
+  assert.equal((await adm('POST', `/api/admin/pcs/${pc.cfg.pcId}/apps/remove`, { name: '5319275A.WhatsAppDesktop' })).status, 403);
+  assert.equal((await adm('POST', `/api/admin/pcs/${pc.cfg.pcId}/apps/scan`)).status, 403);
+  await sup('DELETE', '/api/admin/staff/appshelper@library.org');
+});

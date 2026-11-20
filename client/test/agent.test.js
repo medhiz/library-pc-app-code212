@@ -452,3 +452,26 @@ test('guest account is set up WITHOUT a password and the guest cannot change it'
   assert.match(src, /UserMayChangePassword \$false/);
   assert.doesNotMatch(src, /'DefaultPassword', password/, 'no random password for the automatic sign-in any more');
 });
+
+test('switch to admin account: wrong password refused; correct one turns off auto-login, logs the guest off, and restores it when the admin signs in', { skip: process.platform !== 'win32' }, async () => {
+  const { agent, win } = makeAgent();
+  const autologon = [];
+  agent.boot = { setAutoLogon: async (on) => { autologon.push(on); return true; } };
+
+  const bad = await agent.requestAdminSwitch('wrong');
+  assert.equal(bad.ok, false);
+  assert.equal(autologon.length, 0);
+  assert.equal(win.logoffs.length, 0);
+
+  const ok = await agent.requestAdminSwitch('correct horse');
+  assert.equal(ok.ok, true);
+  assert.deepEqual(autologon, [false], 'guest auto-login turned off');
+  assert.equal(win.logoffs.length, 1, 'guest logged off');
+  assert.ok(agent.adminSwitch);
+
+  // The admin signs in -> auto-login is restored (so the guest returns when the admin signs out) and the switch ends.
+  win.current = { id: 2, user: 'LibraryAdmin' };
+  await agent.supervise();
+  assert.deepEqual(autologon, [false, true]);
+  assert.equal(agent.adminSwitch, null);
+});

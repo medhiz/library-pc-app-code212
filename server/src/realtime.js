@@ -154,6 +154,12 @@ function createRealtime({ server, library, config, auth, isSecure }) {
           case 'devices_status':    // which registered peripherals are missing (keys only)
             await library.deviceStatus(pcId, msg.missing);
             break;
+          case 'apps_list':         // installed apps in the guest account (for the dashboard's uninstall list)
+            await library.setPcApps(pcId, msg.apps);
+            break;
+          case 'app_result':        // result of an uninstall the dashboard asked for
+            break; // the PC also sends a fresh apps_list; nothing else to do
+
           case 'remote_status':
             await remoteStatusFromPc(pcId, msg);
             break;
@@ -210,6 +216,7 @@ function createRealtime({ server, library, config, auth, isSecure }) {
   // Reports about patrons: shown to super admins (they decide whether to block).
   library.on('staff-alert', (a) => { const msg = JSON.stringify({ type: 'alert', data: { ...a, category: 'report' } }); for (const c of adminWss.clients) if (c.readyState === 1 && auth.isSuper(c.user)) c.send(msg); });
   library.on('device-alert', (a) => { const msg = JSON.stringify({ type: 'alert', data: a }); for (const c of adminWss.clients) if (c.readyState === 1) c.send(msg); });
+  library.on('pc-apps', (pcId) => { const msg = JSON.stringify({ type: 'apps', pcId }); for (const c of adminWss.clients) if (c.readyState === 1) c.send(msg); });
   adminWss.on('connection', async (ws, req, user) => {
     ws.isAlive = true;
     ws.user = user || {};

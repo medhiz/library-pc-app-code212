@@ -64,11 +64,12 @@
 
   <dialog id="staff">
     <form id="staffForm">
-      <h3>Maintenance mode</h3>
+      <h3>Staff</h3>
       <p class="dlg-hint">Staff password (or scan this PC's QR code with an admin Google account).</p>
       <input id="staffPw" type="password" autocomplete="off" placeholder="Staff password">
-      <label class="dlg-hint">For <select id="staffMin"><option value="15">15 min</option><option value="30" selected>30 min</option><option value="60">1 hour</option><option value="120">2 hours</option></select></label>
-      <div class="row"><button type="button" id="staffCancel">Cancel</button><button>Unlock</button></div>
+      <label class="dlg-hint">Maintenance for <select id="staffMin"><option value="15">15 min</option><option value="30" selected>30 min</option><option value="60">1 hour</option><option value="120">2 hours</option></select></label>
+      <div class="row"><button type="button" id="staffCancel">Cancel</button><button type="button" id="staffAdmin" class="secondary">Sign in as admin</button><button id="staffUnlockBtn">Maintenance</button></div>
+      <p class="dlg-hint" id="staffAdminHint">The guest is signed out so you can sign in as this PC's admin account. The guest comes back when you sign out.</p>
       <p id="staffErr"></p>
     </form>
   </dialog>

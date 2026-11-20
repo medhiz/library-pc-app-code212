@@ -309,6 +309,13 @@ To add programs to a PC so they are **not wiped**:
 2. The PC unlocks for staff. **Install the software for all users** — sign in with (or elevate using) the PC's **admin account** (its password is in the PC panel, *Accounts → Show admin password*). Apps installed for all users live outside the guest account, so the per-session wipe never touches them.
 3. Press **Finish install** (the panel) or **End maintenance**. **Nothing is wiped** — the apps and changes are kept, and the PC goes back to normal for patrons.
 - Difference from plain maintenance: normal *maintenance* logs off and **wipes** at the end; *install mode* **keeps everything**.
+
+### 6.10 Remove apps patrons added
+- A PC's panel has an **Apps** section (needs the *Add/remove PCs* permission). It lists the apps in the guest account; the ones patrons added (Microsoft Store apps such as WhatsApp, Facebook, Instagram) have an **Uninstall** button. Windows' own apps are hidden and can't be removed here. **Refresh list** asks the PC for an up-to-date list.
+- Uninstalling removes the app from the guest account straight away (the PC must be on). It is also written to the Activity log.
+
+### 6.11 Switch to the admin account at the PC
+On the lock screen, press **Staff** (or Ctrl+Alt+Shift+F12), type the **staff password**, then **Sign in as admin**: the guest is signed out and Windows shows the sign-in screen, where staff sign in as the PC's **admin account** (its password is in the dashboard, a PC panel → *Accounts → Show admin password*). The guest's automatic sign-in comes back as soon as someone signs in, so the normal guest returns when the admin signs out.
 - Apps from the Microsoft Store that you add are remembered automatically too, so later sessions keep them.
 
 ### 6.7 Staff roles: super admins and admins

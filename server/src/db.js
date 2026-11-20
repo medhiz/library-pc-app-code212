@@ -292,6 +292,9 @@ const SCHEMA = `
   ALTER TABLE sessions ADD COLUMN IF NOT EXISTS exam_url TEXT;
   -- Install/software mode: a maintenance window that keeps everything (no wipe) and keeps apps installed.
   ALTER TABLE pcs ADD COLUMN IF NOT EXISTS maintenance_install INTEGER NOT NULL DEFAULT 0;
+  -- Apps the PC reports in the guest account (for the dashboard's uninstall list).
+  ALTER TABLE pcs ADD COLUMN IF NOT EXISTS apps TEXT;
+  ALTER TABLE pcs ADD COLUMN IF NOT EXISTS apps_at BIGINT;
 `;
 
 function toPg(sql) {

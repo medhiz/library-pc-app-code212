@@ -196,6 +196,12 @@ class PcClient extends EventEmitter {
       case 'devices_scan':        // staff register this PC's current peripherals as the library's
         this.emit('command', { type: 'devices_scan' });
         break;
+      case 'apps_scan':           // staff asked for the list of installed apps
+        this.emit('command', { type: 'apps_scan' });
+        break;
+      case 'app_remove':          // staff uninstalled an app from the dashboard
+        this.emit('command', { type: 'app_remove', name: String(msg.name || '') });
+        break;
       default:
         break;
     }

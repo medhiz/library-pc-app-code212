@@ -21,6 +21,7 @@
     if (box && box.closest('#pcHist')) pcHist.expandedId = openPc;
   });
   const pcAcc = { id: null, at: 0, data: null, loading: false };  // accounts + account changes of the open PC
+  const pcAppsC = { id: null, at: 0, data: null, loading: false }; // installed apps of the open PC
   let adminWs = null;
   const wsSend = (msg) => { if (adminWs && adminWs.readyState === 1) { adminWs.send(JSON.stringify(msg)); return true; } return false; };
 
@@ -129,7 +130,7 @@
     const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/admin`);
     adminWs = ws;
     ws.onopen = () => { $('#conn').textContent = 'live'; $('#conn').classList.add('live'); };
-    ws.onmessage = (ev) => { const m = JSON.parse(ev.data); if ((m.type === 'remote' || m.type === 'remote_frame') && window.RemoteViewer) { window.RemoteViewer.onMessage(m); return; } if (m.type === 'alert') { deviceAlert(m.data); return; } if (m.type === 'snapshot') { snap = m.data; snapAt = Date.now(); renderFloor(); if (!$('#tab-pcs').hidden) renderPcTable(); publishSnap(); } };
+    ws.onmessage = (ev) => { const m = JSON.parse(ev.data); if ((m.type === 'remote' || m.type === 'remote_frame') && window.RemoteViewer) { window.RemoteViewer.onMessage(m); return; } if (m.type === 'alert') { deviceAlert(m.data); return; } if (m.type === 'apps') { if (openPc === m.pcId) { pcAppsC.at = 0; loadPcApps(m.pcId); } return; } if (m.type === 'snapshot') { snap = m.data; snapAt = Date.now(); renderFloor(); if (!$('#tab-pcs').hidden) renderPcTable(); publishSnap(); } };
     ws.onclose = () => { if (window.RemoteViewer) window.RemoteViewer.onMessage({ type: 'remote', status: 'ended', reason: 'Connection to the server lost.' }); $('#conn').textContent = 'reconnecting…'; $('#conn').classList.remove('live'); setTimeout(connect, 3000); };
   }
 
@@ -411,6 +412,7 @@
       ${dv.registered !== null ? '<button class="btn secondary small" data-a="devclear">Stop watching</button>' : ''}</div>`;
     // Windows accounts: guest (no password) + admin only; changes with who did them
     html += `<h3>Accounts</h3><div id="pcAcc">${pcAccHtml(p.id)}</div>`;
+    if (may('pcs.manage')) html += `<h3>Apps <span class="muted">(uninstall apps patrons added)</span></h3><div id="pcApps">${pcAppsHtml(p.id)}</div>`;
     html += `<h3>PC</h3><div class="actions">
       <button class="btn secondary small" data-a="message">Send message</button>
       ${p.disabled ? '<button class="btn secondary small" data-a="enable">Put back in service</button>' : '<button class="btn secondary small" data-a="disable">Out of service…</button>'}
@@ -441,6 +443,27 @@
       ? '<div class="hist"><table><thead><tr><th>When</th><th>What</th><th>Account</th><th>By</th></tr></thead><tbody>' + d.events.slice(0, 15).map((e) => '<tr><td>' + dt(e.at) + '</td><td>' + esc(e.label) + (e.action ? '<br><span class="muted small">' + esc(e.action) + '</span>' : '') + '</td><td>' + esc(e.account) + '</td><td>' + esc(e.by) + '</td></tr>').join('') + '</tbody></table></div>'
       : '<p class="muted small">No account changes recorded.</p>';
     return list + pw + '<p class="muted small" style="margin:10px 0 4px"><b>Account changes</b></p>' + ev;
+  }
+  const appLabel = (name) => { let s = name.includes('.') ? name.split('.').slice(1).join('.') : name; s = s.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[._]/g, ' ').trim(); return s || name; };
+  function pcAppsHtml(pcId) {
+    if (pcAppsC.id !== pcId || Date.now() - pcAppsC.at > 30_000) loadPcApps(pcId);
+    if (pcAppsC.id !== pcId || !pcAppsC.data) return '<p class="muted small">Loading…</p>';
+    const d = pcAppsC.data;
+    const refresh = `<div class="actions"><button class="btn secondary small" data-a="apps-scan" ${d.online ? '' : 'disabled title="The PC is offline"'}>Refresh list</button></div>`;
+    if (!d.apps) return `<p class="muted small">Not reported yet. ${d.online ? 'Click Refresh to list the apps.' : 'The PC is offline.'}</p>${refresh}`;
+    const removable = d.apps.filter((a) => a.removable);
+    const rows = removable.map((a) => `<li class="ok"><span>▸</span><b>${esc(appLabel(a.name))}</b> <span class="muted small">${esc(a.name)}</span><button class="btn danger small" data-app-remove="${esc(a.name)}" ${d.online ? '' : 'disabled'}>Uninstall</button></li>`).join('');
+    return `<ul class="applist">${rows || '<li class="muted">No apps that can be removed. Only apps patrons add (from the Microsoft Store) are listed here.</li>'}</ul>
+      <p class="muted small">${removable.length} removable · ${d.apps.length - removable.length} Windows app(s) hidden · reported ${dt(d.at)}.</p>${refresh}`;
+  }
+  async function loadPcApps(pcId) {
+    if (pcAppsC.loading === pcId) return;
+    pcAppsC.loading = pcId;
+    try {
+      const data = await api('GET', '/api/admin/pcs/' + encodeURIComponent(pcId) + '/apps');
+      Object.assign(pcAppsC, { id: pcId, at: Date.now(), data });
+      if (openPc === pcId && $('#pcApps')) $('#pcApps').innerHTML = pcAppsHtml(pcId);
+    } catch { /* retry next render */ } finally { pcAppsC.loading = false; }
   }
   async function loadPcAcc(pcId) {
     if (pcAcc.loading === pcId) return;
@@ -523,6 +546,14 @@
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#dialog').open && $('#rv').hidden) closeDrawer(); });
 
   $('#dBody').onclick = async (e) => {
+    const rm = e.target.closest('[data-app-remove]');
+    if (rm) {
+      const id = openPc; const name = rm.dataset.appRemove;
+      if (await confirmBox(`Uninstall "${appLabel(name)}" from this PC? It is removed from the guest account now.`)) {
+        act(async () => { await api('POST', `/api/admin/pcs/${encodeURIComponent(id)}/apps/remove`, { name }); pcAppsC.at = 0; setTimeout(() => { if (openPc === id) loadPcApps(id); }, 2500); }, 'Uninstalling…');
+      }
+      return;
+    }
     const b = e.target.closest('[data-a]'); if (!b) return;
     if (openUser) return userAction(b);
     const id = openPc; const base = `/api/admin/pcs/${encodeURIComponent(id)}`;
@@ -552,6 +583,7 @@
         return;
       }
       case 'exam-open': if (await confirmBox(`Open the exam "${p.exam.title}" on PC #${p.number} now? It opens the exam page for the full per-candidate time.`)) act(() => api('POST', `${base}/exam-open`), 'Exam opened'); return;
+      case 'apps-scan': return act(async () => { await api('POST', `${base}/apps/scan`); pcAppsC.at = 0; setTimeout(() => { if (openPc === id) loadPcApps(id); }, 2500); }, 'Refreshing the app list…');
       case 'install': {
         const r = await ask(`Install apps on PC #${p.number}`, [{ type: 'note', label: 'The PC unlocks for staff so you can install software. Install apps for all users (use the PC\'s admin account). When you finish, nothing is wiped — the apps and changes are kept.' }, { name: 'minutes', label: 'Minutes to install', type: 'number', value: 60, min: 5 }], 'Start install mode');
         if (r) act(() => api('POST', `${base}/install`, { minutes: Number(r.minutes) }), 'Install mode started');

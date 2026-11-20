@@ -221,6 +221,40 @@ class Cleaner {
     return [...new Set(r.stdout.split(/\r?\n/).map((s) => s.trim()).filter((s) => s.startsWith('app ')).map((s) => s.slice(4)))].sort();
   }
 
+  /** Apps in the guest account with a "removable" flag (Store, not a Windows/system app). For the dashboard. */
+  async listAppsDetailed() {
+    if (!this.serviceMode || !this.sid) return null;
+    const ps = `$ErrorActionPreference = 'SilentlyContinue'
+      $prov = @(Get-AppxProvisionedPackage -Online | ForEach-Object { $_.DisplayName })
+      Get-AppxPackage -User $env:LPC_SID | Where-Object { -not $_.IsFramework } | ForEach-Object {
+        $rem = (-not $_.NonRemovable) -and ($_.SignatureKind -eq 'Store') -and ($prov -notcontains $_.Name)
+        (&{ if ($rem) { '1' } else { '0' } }) + '|' + $_.Name }`;
+    const r = await this.run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ps], 120_000, { LPC_SID: this.sid });
+    if (!r.ok) return null;
+    const seen = new Set(); const out = [];
+    for (const line of r.stdout.split(/\r?\n/)) {
+      const m = line.trim().match(/^([01])\|(.+)$/);
+      if (!m || seen.has(m[2])) continue;
+      seen.add(m[2]); out.push({ name: m[2], removable: m[1] === '1' });
+    }
+    return out.sort((a, b) => (a.removable === b.removable ? a.name.localeCompare(b.name) : a.removable ? -1 : 1));
+  }
+
+  /** Uninstall one app (by package Name) from the guest account. Only removable Store apps. */
+  async removeApp(name) {
+    if (!this.serviceMode || !this.sid) return { ok: false, result: 'no-sid' };
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(String(name))) return { ok: false, result: 'bad-name' };
+    const ps = `$ErrorActionPreference = 'Stop'
+      $p = Get-AppxPackage -User $env:LPC_SID -Name $env:LPC_APP
+      if (-not $p) { 'notfound'; return }
+      if ($p.NonRemovable -or $p.SignatureKind -ne 'Store') { 'protected'; return }
+      try { Remove-AppxPackage -Package $p.PackageFullName -User $env:LPC_SID -ErrorAction Stop; 'removed' } catch { 'failed' }`;
+    const r = await this.run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ps], 120_000, { LPC_SID: this.sid, LPC_APP: String(name) });
+    const result = r.stdout.trim();
+    if (/removed/.test(result)) this.log.info(`[apps] removed ${name}`); else this.log.warn(`[apps] could not remove ${name}: ${result || 'error'}`);
+    return { ok: /removed/.test(result), result: result || 'error' };
+  }
+
   loadAppBaseline() { try { const b = JSON.parse(fs.readFileSync(this.appBaselineFile, 'utf8')); return Array.isArray(b.apps) ? b.apps : null; } catch { return null; } }
 
   /**

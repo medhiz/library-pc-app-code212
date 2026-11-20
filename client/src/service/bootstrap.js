@@ -287,7 +287,14 @@ function createBootstrap({ run = defaultRun, post = postJson, log = console, dat
     return true;
   }
 
-  return { apply, deploySettings, applyPatronPolicies, ensurePatronSignIn, clearPatronPassword };
+  /** Turn the guest auto-sign-in on or off (used when staff switch to the admin account at the PC). */
+  async function setAutoLogon(on) {
+    const r = await run('reg.exe', ['add', WINLOGON, '/v', 'AutoAdminLogon', '/t', 'REG_SZ', '/d', on ? '1' : '0', '/f']);
+    if (!r.ok) log.warn(`[autologon] could not set to ${on ? 'on' : 'off'}: ${r.stderr.trim()}`);
+    return r.ok;
+  }
+
+  return { apply, deploySettings, applyPatronPolicies, ensurePatronSignIn, clearPatronPassword, setAutoLogon };
 }
 
 const patronPolicies = ({ taskManager = false } = {}) => PATRON_POLICIES.map(([k, n, v]) => [k, n, n === 'DisableTaskMgr' && taskManager ? 0 : v]);

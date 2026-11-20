@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('lpc', {
   dismissNotice: () => ipcRenderer.invoke('dismiss-notice'),
   setTimerCollapsed: (c) => ipcRenderer.invoke('timer-size', !!c),
   staffUnlock: (password, minutes) => ipcRenderer.invoke('staff-unlock', password, minutes),
+  adminSwitch: (password) => ipcRenderer.invoke('admin-switch', password),
   endMaintenance: () => ipcRenderer.invoke('end-maintenance'),
   remoteConsent: (allow) => ipcRenderer.invoke('remote-consent', !!allow),
   remoteStop: () => ipcRenderer.invoke('remote-stop'),

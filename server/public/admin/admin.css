@@ -475,3 +475,9 @@ label.exampc > span:nth-child(2) { font-weight: 600; margin-right: auto; }
 @media (max-width: 640px) { .examcand-row, .examcands-edit.perc .examcand-row { grid-template-columns: 1fr auto; } .examcand-row .c-email, .examcands-edit.perc .examcand-row .c-url { grid-column: 1 / -1; } }
 
 .no-pcs-manage .manage-only { display: none !important; }
+
+.applist { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 3px; }
+.applist li { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 7px; background: var(--surface-2); }
+.applist li > span:first-child { width: 14px; text-align: center; color: var(--muted); }
+.applist li b { font-weight: 600; }
+.applist li .btn { margin-left: auto; }

@@ -260,7 +260,7 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
     ['*', /^\/(users\/[^/]+\/(ban|unban)|users\/[^/]+$|staff|reports\/[^/]+\/(block|dismiss))/, 'superadmin'],
     ['PUT', /^\/settings$/, 'settings'],
     ['*', /^\/pcs\/[^/]+\/admin-password\/rotate$/, 'passwords'],
-    ['*', /^\/(pcs$|pcs\/(create|count)$|pcs\/[^/]+$|pcs\/[^/]+\/(token|install|devices|devices\/scan)$|enrollment-codes|devices\/requests|setup\/)/, 'pcs.manage'],
+    ['*', /^\/(pcs$|pcs\/(create|count)$|pcs\/[^/]+$|pcs\/[^/]+\/(token|install|devices|devices\/scan|apps\/scan|apps\/remove)$|enrollment-codes|devices\/requests|setup\/)/, 'pcs.manage'],
     ['*', /^\/layouts/, 'map'],
     ['*', /^\/(display-settings|screens|assets)/, 'displays'],
     ['*', /^\/(users\/[^/]+\/limits|queue\/)/, 'patrons'],
@@ -397,6 +397,10 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
   admin.post('/pcs/:id/exam-open', h(async (req, res) => res.json(await library.staffOpenExam(req.params.id, actor(req)))));
   // Install/software mode: a maintenance window that keeps everything (no wipe) and keeps the apps installed.
   admin.post('/pcs/:id/install', h(async (req, res) => res.json(await library.startMaintenance(req.params.id, { minutes: Number(req.body.minutes) || 60, install: true, by: `install (${actor(req)})` }, actor(req)))));
+  // Apps on a PC (guest account): list, refresh, uninstall a removable one.
+  admin.get('/pcs/:id/apps', h(async (req, res) => res.json(await library.pcApps(req.params.id))));
+  admin.post('/pcs/:id/apps/scan', h(async (req, res) => res.json(await library.requestPcAppScan(req.params.id, actor(req)))));
+  admin.post('/pcs/:id/apps/remove', h(async (req, res) => res.json(await library.removePcApp(req.params.id, req.body.name, actor(req)))));
   admin.post('/broadcast', h(async (req, res) => {
     const text = String(req.body.text || '').trim();
     if (!text) throw new AppError('bad_request', 'Message is empty');

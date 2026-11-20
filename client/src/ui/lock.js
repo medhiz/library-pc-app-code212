@@ -163,6 +163,14 @@
     if (r && r.ok) $('staff').close();
     else $('staffErr').textContent = (r && r.error) || 'Wrong password.';
   };
+  $('staffAdmin').onclick = async () => {
+    if (!$('staffPw').value) { $('staffErr').textContent = 'Enter the staff password first.'; $('staffPw').focus(); return; }
+    $('staffErr').textContent = 'Signing out the guest…';
+    const r = await lpc.adminSwitch($('staffPw').value);
+    $('staffPw').value = '';
+    if (r && r.ok) { $('staff').close(); }
+    else $('staffErr').textContent = (r && r.error) || 'Could not switch.';
+  };
 
   lpc.on('state', (v) => { view = v; render(); });
 

@@ -1426,5 +1426,6 @@ require('./library-activity')(Library, AppError);
 require('./library-accounts')(Library, AppError);
 require('./library-staff')(Library, AppError);
 require('./library-exams')(Library, AppError);
+require('./library-apps')(Library, AppError);
 
 module.exports = { Library, AppError, DEFAULT_SETTINGS, sha256 };

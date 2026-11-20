@@ -94,6 +94,15 @@ class Agent extends EventEmitter {
     this.supervising = true;
     try {
       const s = await this.win.consoleSession();
+      if (this.adminSwitch) {
+        // Staff are switching to the admin account. Restore guest auto-sign-in once someone signs in (so the
+        // guest returns when the admin signs out), or after the 10-minute deadline if nobody does.
+        const signedIn = s && s.id >= 0 && s.user;
+        if ((signedIn && !this.isPatron(s)) || this.isPatron(s) || this.now() > this.adminSwitch.deadline) {
+          this.log.info(`[admin-switch] restoring guest auto-sign-in (${this.isPatron(s) ? 'guest is back' : signedIn ? 'admin signed in' : 'timed out'})`);
+          await this.endAdminSwitch();
+        }
+      }
       if (!this.isPatron(s)) {
         // Logon screen, or a staff/admin account is signed in: no lock UI.
         this.patronSession = null;
@@ -201,6 +210,8 @@ class Agent extends EventEmitter {
         return { ok: true };
       case 'staff_unlock':
         return this.staffUnlock(msg.password, msg.minutes);
+      case 'admin_switch':
+        return this.requestAdminSwitch(msg.password);
       case 'end_maintenance':
         this.endMaintenance('staff', true);
         return { ok: true };
@@ -345,6 +356,16 @@ class Agent extends EventEmitter {
       case 'devices_scan':
         this.registerDevices();
         return;
+      case 'apps_scan':
+        this.reportApps().catch((e) => this.log.warn('[apps] scan', e.message));
+        return;
+      case 'app_remove':
+        (async () => {
+          const r = await this.cleaner.removeApp(cmd.name).catch((e) => ({ ok: false, result: e.message }));
+          this.client.send({ type: 'app_result', name: cmd.name, ok: !!r.ok, result: r.result || '' });
+          await this.reportApps().catch(() => {});
+        })();
+        return;
       case 'admin_password_rotate':
         if (this.accountWatcher) this.accountWatcher.rotateNow();
         return;
@@ -376,6 +397,13 @@ class Agent extends EventEmitter {
    * Watching: every 30 s compare with the registered keys and report only which of THOSE are missing.
    * A patron's own devices never leave the PC.
    */
+  /** Send the guest account's installed apps to the dashboard (with a removable flag). */
+  async reportApps() {
+    if (!this.serviceMode || !this.cleaner || !this.cleaner.listAppsDetailed) return;
+    const apps = await this.cleaner.listAppsDetailed();
+    if (apps) this.client.send({ type: 'apps_list', apps });
+  }
+
   async registerDevices() {
     if (this.client.session) { this.log.info('[devices] registration refused: a session is running'); return; }
     const list = await this.listDevices();
@@ -454,6 +482,34 @@ class Agent extends EventEmitter {
     const m = Math.min(240, Math.max(5, parseInt(minutes, 10) || 30));
     this.startMaintenance(this.now() + m * MIN, 'staff password', true);
     return { ok: true, until: this.maintenance.until };
+  }
+
+  /**
+   * Staff switch from the guest account to the admin account (staff password on the lock screen):
+   * turn the guest auto-sign-in off and log the guest off so Windows shows the sign-in screen, where staff
+   * sign in as the PC's admin account. Auto-sign-in is restored as soon as someone signs in (so the guest
+   * comes back when the admin signs out), or after 10 minutes if nobody does.
+   */
+  async requestAdminSwitch(password) {
+    const locked = this.limiter.lockedForMs();
+    if (locked) return { ok: false, error: `Too many wrong passwords. Try again in ${Math.ceil(locked / MIN)} min.` };
+    if (!this.cfg.staffPasswordHash) return { ok: false, error: 'No staff password is set on this PC (staffPasswordHash in config.json).' };
+    if (!verifyPassword(password, this.cfg.staffPasswordHash)) { this.limiter.fail(); this.log.warn('[admin-switch] wrong staff password'); return { ok: false, error: 'Wrong password.' }; }
+    this.limiter.success();
+    if (!this.serviceMode || this.cfg.devMode || process.platform !== 'win32' || !this.boot || !this.boot.setAutoLogon) return { ok: false, error: 'Switching to the admin account only works on an installed PC.' };
+    if (this.client.session) return { ok: false, error: 'A patron session is running. End it from the dashboard first.' };
+    const s = await this.win.consoleSession().catch(() => null);
+    this.adminSwitch = { phase: 'waiting', deadline: this.now() + 10 * MIN };
+    await this.boot.setAutoLogon(false);
+    this.log.info('[admin-switch] staff requested the admin account: auto-sign-in off, logging the guest off');
+    if (s && s.id >= 0) await this.win.logoff(s.id).catch((e) => this.log.warn('[admin-switch] logoff', e.message));
+    return { ok: true };
+  }
+
+  async endAdminSwitch() {
+    if (!this.adminSwitch) return;
+    this.adminSwitch = null;
+    if (this.boot && this.boot.setAutoLogon) await this.boot.setAutoLogon(true).catch(() => {});
   }
 
   startMaintenance(until, by, report, install = false) {
@@ -604,6 +660,7 @@ async function main() {
   const version = (() => { try { return require('../../package.json').version; } catch { return 'unknown'; } })();
   const client = new PcClient(cfg, { WebSocket, stateFile: path.join(cfg.stateDir, 'session.json'), version: `${version} (service)`, helloExtra: () => agent.helloExtra() });
   agent = new Agent({ cfg, client, cleaner, win, serviceMode: true, uiExe, log });
+  agent.boot = boot; // for the "switch to the admin account" action (toggles the guest auto-sign-in)
   // Only the guest (no password) and the admin account: watch account changes, undo/rotate passwords, report who did it.
   const { AccountWatcher, helperRunner } = require('../accounts');
   agent.accountWatcher = new AccountWatcher({ run: helperRunner(serviceExe), clearGuestPassword: (a) => boot.clearPatronPassword(a), client, cfg, stateFile: path.join(cfg.stateDir, 'accounts.json'), log });
@@ -633,6 +690,7 @@ async function main() {
       await boot.applyPatronPolicies(profile.sid, { taskManager });
       applied = { sid: profile.sid, taskManager };
     }
+    if (profile) setTimeout(() => agent.reportApps().catch(() => {}), 25_000); // let the desktop settle, then list apps for the dashboard
   };
   // An admin changed the Task Manager setting: update the signed-in patron's restrictions too.
   setInterval(() => {
