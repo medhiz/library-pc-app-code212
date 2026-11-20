@@ -387,10 +387,14 @@
             </select>
           </label>
           <label id="allowedRow" hidden>Allowed websites (one per line, e.g. dictionary.example.org)<textarea name="allowed" rows="3" placeholder="dictionary.example.org&#10;calculator.example.org"></textarea></label>
-          <label>Candidates (one name per line, optional)<textarea name="candidates" rows="3" placeholder="Sara Ait&#10;Omar Benali"></textarea></label>
+          <label>Candidates (one per line: name and email, optional)<textarea name="candidates" rows="3" placeholder="Sara Ait, sara@example.com&#10;Omar Benali &lt;omar@example.com&gt;"></textarea></label>
           <div>
-            <div class="exampc-head"><strong>Reserve these PCs</strong> <span class="muted small" id="examPcCount">0 selected</span> <input id="examPcSearch" type="search" placeholder="Filter by name or zone" class="small"></div>
+            <div class="exampc-head"><strong>Reserve these PCs</strong> <span class="muted small" id="examPcCount">0 selected</span>
+              <span class="viewtoggle" id="examPcView"><button type="button" data-v="list" class="on">List</button><button type="button" data-v="map">Map</button></span>
+              <input id="examPcSearch" type="search" placeholder="Filter by name or zone" class="small">
+            </div>
             <div class="exampc-list" id="examPcList"></div>
+            <div class="exampc-map" id="examMap" hidden></div>
           </div>
           <div class="actions"><button class="btn">Create exam</button></div>
         </form>

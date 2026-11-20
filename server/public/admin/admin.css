@@ -451,3 +451,7 @@ label.exampc > span:nth-child(2) { font-weight: 600; margin-right: auto; }
 .examrow-main { display: grid; gap: 3px; }
 .examrow-side { display: flex; align-items: center; gap: 10px; }
 .examcode { font-family: var(--mono, ui-monospace, monospace); font-size: 20px; font-weight: 700; letter-spacing: 2px; color: var(--exam); background: var(--exam-bg); padding: 4px 12px; border-radius: 8px; }
+
+.exampc-map { border: 1px solid var(--line); border-radius: var(--radius-sm); margin-top: 6px; max-height: 440px; overflow: auto; background: var(--surface-2); }
+.exampc-map .floormap { cursor: pointer; }
+.examform .viewtoggle button { padding: 4px 10px; }

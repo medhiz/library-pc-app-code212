@@ -1093,6 +1093,7 @@
 
   // ------------------------------------------------------------ exams (super admins)
   const examPcSel = new Set();
+  let examPcViewMode = 'list'; let examLayout = null; let examLayoutKey = null;
   const EXAM_STATUS = { scheduled: 'Scheduled', active: 'In progress', done: 'Finished', cancelled: 'Cancelled' };
   const examDT = (ms) => new Date(ms).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
@@ -1106,10 +1107,36 @@
       || '<p class="muted small">No PCs match.</p>';
     $('#examPcCount').textContent = `${examPcSel.size} selected`;
   }
+  async function renderExamMap() {
+    const box = $('#examMap'); if (!box) return;
+    if (!snap) { box.innerHTML = '<p class="muted small">Loading…</p>'; return; }
+    const pcs = {};
+    for (const p of snap.pcs) pcs[p.id] = { name: p.name, number: p.number, zone: p.location, state: p.state };
+    const key = snap.layout ? `${snap.layout.id}:${snap.layout.updatedAt}` : 'none';
+    if (key !== examLayoutKey) { examLayoutKey = key; const l = snap.layout ? await api('GET', '/api/admin/layouts/active').catch(() => null) : null; examLayout = l ? l.data : null; }
+    const layout = examLayout || window.FloorMap.autoLayout(pcs);
+    box.innerHTML = window.FloorMap.render(layout, { pcs, assetUrl: (a) => `/api/map/asset/${a}`, tooltips: true, selectedPcs: examPcSel });
+  }
   function bindExamForm() {
     const f = $('#examForm'); if (!f || f._bound) return; f._bound = true;
     f.elements.lockdown.addEventListener('change', () => { $('#allowedRow').hidden = f.elements.lockdown.value !== 'sites'; });
     $('#examPcSearch').addEventListener('input', renderExamPcList);
+    $('#examPcView').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-v]'); if (!b) return;
+      examPcViewMode = b.dataset.v;
+      document.querySelectorAll('#examPcView button').forEach((x) => x.classList.toggle('on', x.dataset.v === examPcViewMode));
+      $('#examPcList').hidden = examPcViewMode !== 'list';
+      $('#examMap').hidden = examPcViewMode !== 'map';
+      $('#examPcSearch').style.visibility = examPcViewMode === 'list' ? '' : 'hidden';
+      if (examPcViewMode === 'map') renderExamMap(); else renderExamPcList();
+    });
+    $('#examMap').addEventListener('click', (e) => {
+      const g = e.target.closest('[data-pc]'); if (!g) return;
+      const id = g.dataset.pc; const p = snap && snap.pcs.find((x) => x.id === id);
+      if (p && p.state === 'disabled') return;
+      if (examPcSel.has(id)) examPcSel.delete(id); else examPcSel.add(id);
+      renderExamMap(); $('#examPcCount').textContent = `${examPcSel.size} selected`;
+    });
     $('#examPcList').addEventListener('change', (e) => {
       const cb = e.target.closest('input[type=checkbox]'); if (!cb) return;
       if (cb.checked) examPcSel.add(cb.value); else examPcSel.delete(cb.value);
@@ -1130,14 +1157,14 @@
       };
       act(async () => {
         const ex = await api('POST', '/api/admin/exams', body);
-        f.reset(); examPcSel.clear(); $('#allowedRow').hidden = true; renderExamPcList();
+        f.reset(); examPcSel.clear(); $('#allowedRow').hidden = true; if (examPcViewMode === 'map') renderExamMap(); else renderExamPcList();
         await loadExams();
         await ask(`Exam created — code ${ex.code}`, [{ type: 'note', label: `Candidates type ${ex.code} at any of the ${ex.pcIds.length} reserved PC(s) during the exam to open "${ex.title}". The code is also shown in the list below.` }], 'OK');
       }, 'Exam created');
     };
   }
   async function loadExams() {
-    bindExamForm(); renderExamPcList();
+    bindExamForm(); if (examPcViewMode === 'map') renderExamMap(); else renderExamPcList();
     let d;
     try { d = await api('GET', '/api/admin/exams'); } catch (e) { return toast(e.message, true); }
     const byName = (ids) => ids.map((id) => { const p = snap && snap.pcs.find((x) => x.id === id); return p ? p.name : id; });
@@ -1149,7 +1176,8 @@
         <div class="examrow-main">
           <div><strong>${esc(e.title)}</strong> <span class="tag ${e.status === 'active' ? 'exam' : e.status === 'cancelled' || e.status === 'done' ? 'offline' : 'reserved'}">${EXAM_STATUS[e.status]}</span></div>
           <div class="muted small">${examDT(e.startsAt)} · ${e.durationMinutes} min · ${esc(lock)} · <a href="${esc(e.url)}" target="_blank" rel="noopener">exam link</a></div>
-          <div class="muted small">${pcs.length} PC(s): ${esc(pcs.join(', '))}${e.candidates.length ? ` · ${e.candidates.length} candidate(s)` : ''}</div>
+          <div class="muted small">${pcs.length} PC(s): ${esc(pcs.join(', '))}</div>
+          ${e.candidates.length ? `<div class="muted small">Candidates: ${e.candidates.map((c) => esc(c.name) + (c.email ? ` &lt;${esc(c.email)}&gt;` : '')).join(', ')}</div>` : ''}
         </div>
         <div class="examrow-side">
           ${e.code ? `<div class="examcode" title="Candidates type this at the PC">${esc(e.code)}</div>` : ''}

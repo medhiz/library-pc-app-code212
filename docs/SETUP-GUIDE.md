@@ -290,7 +290,7 @@ If the server is in the library's network but on another subnet, routers usually
 
 ### 6.8 Online exams
 A super admin can reserve PCs for an exam and lock them to the exam page.
-1. **Exams** tab → **New online exam**. Fill in the title, the **exam link** (the page candidates open), the **start time** and **duration**, and optionally the candidates' names. Choose the lockdown and the PCs, then **Create exam**.
+1. **Exams** tab → **New online exam**. Fill in the title, the **exam link** (the page candidates open), the **start time** and **duration**, and optionally the **candidates** (one per line, name and email, for example `Sara Ait, sara@school.org`). Pick the PCs — type to filter the **List**, or switch to **Map** and click PCs on the floor plan — choose the lockdown, then **Create exam**.
 2. **Lockdown** (what the PC allows during the exam):
    - **Locked to the exam page only** – a full-screen browser shows just the exam page; no address bar, no other websites, no desktop and no other programs. (Other sites and pop-ups are blocked.)
    - **The exam page plus a few allowed websites** – same locked browser, but you list extra sites candidates may open (a dictionary, a calculator…). One domain per line.

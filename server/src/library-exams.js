@@ -17,6 +17,22 @@ const LOCKDOWN = ['locked', 'sites', 'free'];
 const clean = (s, max) => String(s ?? '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, max);
 const parse = (s, d) => { try { const v = JSON.parse(s); return v ?? d; } catch { return d; } };
 
+const EMAIL_RE = /[^\s<>,;]+@[^\s<>,;]+\.[^\s<>,;]+/;
+/** A candidate line/object -> { name, email }. Accepts "Name, email", "Name <email>", "email" or "Name". */
+function parseCandidate(c) {
+  if (c && typeof c === 'object') {
+    const email = clean(c.email, 190).toLowerCase();
+    const name = clean(c.name, 80);
+    return { name: name || (email ? email.split('@')[0] : ''), email: EMAIL_RE.test(email) ? email : '' };
+  }
+  const line = clean(c, 280);
+  const m = line.match(EMAIL_RE);
+  const email = m ? m[0].toLowerCase() : '';
+  let name = line.replace(EMAIL_RE, '').replace(/[<>(),;]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!name) name = email ? email.split('@')[0] : '';
+  return { name, email };
+}
+
 /** "https://exam.site/path" or "exam.site" -> "exam.site" (lower-case hostname), or null. */
 function domainOf(s) {
   const raw = clean(s, 200).toLowerCase();
@@ -101,7 +117,7 @@ module.exports = function installExams(Library, AppError) {
         catch { throw new AppError('bad_request', 'Enter a valid exam link starting with http:// or https://'); }
         const lockdown = LOCKDOWN.includes(input.lockdown) ? input.lockdown : 'locked';
         const allowed = lockdown === 'sites' ? [...new Set((Array.isArray(input.allowed) ? input.allowed : []).map(domainOf).filter(Boolean))].slice(0, 30) : [];
-        const candidates = (Array.isArray(input.candidates) ? input.candidates : []).map((c) => ({ name: clean(typeof c === 'string' ? c : c && c.name, 80) })).filter((c) => c.name).slice(0, 500);
+        const candidates = (Array.isArray(input.candidates) ? input.candidates : []).map(parseCandidate).filter((c) => c.name || c.email).slice(0, 500);
         const startsAt = Number(input.startsAt);
         if (!Number.isFinite(startsAt) || startsAt < t - 5 * MIN) throw new AppError('bad_request', 'The start time must be in the future.');
         const duration = Math.round(Number(input.durationMinutes));

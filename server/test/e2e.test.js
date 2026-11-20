@@ -1466,13 +1466,14 @@ test('exams: a super admin reserves PCs, candidates enter one code during the wi
 
   const created = await sup('POST', '/api/admin/exams', {
     title: 'Math exam', url: 'https://exam.example.org/test', lockdown: 'sites',
-    allowed: ['dictionary.example.org', 'https://calc.example.org/x'], candidates: ['Sara', 'Omar'],
+    allowed: ['dictionary.example.org', 'https://calc.example.org/x'], candidates: ['Sara Ait, sara@example.org', 'Omar <omar@example.org>'],
     startsAt: t0, durationMinutes: 60, pcIds: [examPc.cfg.pcId],
   });
   assert.equal(created.status, 200);
   const code = created.body.code;
   assert.match(code, /^\d{6}$/);
   assert.deepEqual(created.body.allowed.sort(), ['calc.example.org', 'dictionary.example.org']);
+  assert.deepEqual(created.body.candidates, [{ name: 'Sara Ait', email: 'sara@example.org' }, { name: 'Omar', email: 'omar@example.org' }]);
 
   // The reserved PC is held: a normal patron is never sent to it, and the PC shows exam mode.
   await until(() => examPc.view().state === 'exam');
