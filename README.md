@@ -22,7 +22,7 @@ Manages a configurable number of Windows PCs (currently about 200). Patrons sign
 | Deliverable | Where |
 |---|---|
 | Source: server, Windows client, admin dashboard | `server/`, `client/`, `server/public/admin/` |
-| Client installer (MSI) for Group Policy or script deployment | `release/LibraryPC-1.9.0.msi` (per-machine x64). Rebuild with `client/installer/build-msi.ps1` (WiX 3.11+) → `client/dist/LibraryPC-<version>.msi`. Source: [client/installer/LibraryPC.wxs](client/installer/LibraryPC.wxs). Mass deployment: Group Policy Software Installation + [ADMX template](client/installer/admx/LibraryPC.admx), or [deploy/deploy-msi.ps1](deploy/deploy-msi.ps1) |
+| Client installer (MSI) for Group Policy or script deployment | `release/LibraryPC-1.10.0.msi` (per-machine x64). Rebuild with `client/installer/build-msi.ps1` (WiX 3.11+) → `client/dist/LibraryPC-<version>.msi`. Source: [client/installer/LibraryPC.wxs](client/installer/LibraryPC.wxs). Mass deployment: Group Policy Software Installation + [ADMX template](client/installer/admx/LibraryPC.admx), or [deploy/deploy-msi.ps1](deploy/deploy-msi.ps1) |
 | Setup guide (Google OAuth, server, client installation, Group Policy) | [docs/SETUP-GUIDE.md](docs/SETUP-GUIDE.md) |
 | Privacy notice for users | [docs/PRIVACY-NOTICE.md](docs/PRIVACY-NOTICE.md) (printable), and live at `/privacy` on the server, with the current retention period filled in |
 
@@ -85,6 +85,8 @@ The **Floor** tab has the same live map (Grid / Map switch): click a PC for its 
 **History:** click a PC to see *who used it* (date, time, minutes, how it ended). Click a person to see their own history, and use ← to go back.
 
 **Apps and websites (optional, off by default):** with **Settings → Privacy → Record app and website names** on, each session keeps the names of the programs used (minutes in front) and the websites visited (for example `wikipedia.org`, with visits), shown under **Apps & sites** in the history. Names only, no addresses, titles or typing. Kept 30 days by default, admins only, every look logged; patrons are told on the lock screen and the privacy page. See [setup guide 6.6a](docs/SETUP-GUIDE.md).
+
+**Online exams:** a super admin opens the **Exams** tab, sets the exam link, start time, duration and candidates, and reserves PCs. One shared 6-digit code is shown. During the exam window a candidate types that code at any reserved PC and the exam opens. The PC can be **locked** to the exam page only, allow the **exam page plus a few websites**, or stay **free** with the exam opened. Reserved PCs are never given to other patrons. See [setup guide 6.8](docs/SETUP-GUIDE.md).
 
 **Super admins and admins:** super admins (`ADMIN_EMAILS`) can do everything. They add admins in the **Staff** tab and tick what each admin may do. Blocking a patron needs a reason and a written report. Admins can't block: they send a report, and a super admin decides (**Reports** tab). See [setup guide 6.7](docs/SETUP-GUIDE.md).
 

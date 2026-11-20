@@ -14,7 +14,7 @@
     lift: { icon: '\u{1F6D7}', label: 'Lift' },
     info: { icon: 'ℹ️', label: 'Information' },
   };
-  const STATE_LABEL = { free: 'Free', reserved: 'Reserved', in_use: 'In use', ending: 'Free soon', offline: 'Offline', maintenance: 'Maintenance', disabled: 'Out of service', closed: 'Closed', unknown: 'Not set up' };
+  const STATE_LABEL = { free: 'Free', reserved: 'Reserved', in_use: 'In use', ending: 'Free soon', offline: 'Offline', maintenance: 'Maintenance', exam: 'Exam', disabled: 'Out of service', closed: 'Closed', unknown: 'Not set up' };
 
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const f = (n) => (Math.round(n * 1000) / 1000).toString();

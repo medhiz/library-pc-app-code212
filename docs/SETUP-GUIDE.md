@@ -288,6 +288,19 @@ If the server is in the library's network but on another subnet, routers usually
 - **Before turning it on**, check your local data-protection rules (for example a declaration to your data-protection authority) and say why you record it.
 - Browsers in private/InPrivate mode don't keep history, so their sites are not seen. Disable private browsing with browser policies if needed.
 
+### 6.8 Online exams
+A super admin can reserve PCs for an exam and lock them to the exam page.
+1. **Exams** tab → **New online exam**. Fill in the title, the **exam link** (the page candidates open), the **start time** and **duration**, and optionally the candidates' names. Choose the lockdown and the PCs, then **Create exam**.
+2. **Lockdown** (what the PC allows during the exam):
+   - **Locked to the exam page only** – a full-screen browser shows just the exam page; no address bar, no other websites, no desktop and no other programs. (Other sites and pop-ups are blocked.)
+   - **The exam page plus a few allowed websites** – same locked browser, but you list extra sites candidates may open (a dictionary, a calculator…). One domain per line.
+   - **Free** – the normal (restricted) desktop, with the exam page opened for the candidate.
+3. **One exam code** is shown (6 digits, teal). Give it to the candidates (or the invigilator). During the exam window a candidate types it at any reserved PC and the exam opens. Before the start time the PC shows a countdown; after the window ends the exam closes by itself.
+4. **Reserved PCs** show teal "Exam" on the floor and are **never given to other patrons** from the moment the exam is created until its window ends.
+5. **Cancel** frees the PCs and signs out anyone currently in the exam. Ending a candidate early: end their session from the PC's panel (**lock now**).
+- The exam link must be reachable from the PCs. For the locked modes the exam site should work in a single window (the candidate can't open new tabs or windows).
+- Exams are a **super-admin** feature; other staff can see the schedule but not the code.
+
 ### 6.7 Staff roles: super admins and admins
 - **Super admins** can do everything: change settings, manage PCs, **block and unblock patrons, delete patron data**, and add or remove staff. The accounts in `ADMIN_EMAILS` are always super admins. Others can be made super admins in the **Staff** tab.
 - **Admins** are added by a super admin in the **Staff** tab with their Google account. They can look at the dashboard, and do only what a super admin ticked for them: control PCs, add or remove PCs, edit maps, live screen, TV screens, settings, patrons' limits, see apps and websites, PC admin passwords, CSV exports, the activity log. The server checks every request, so an admin can't get around this.

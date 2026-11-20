@@ -25,6 +25,7 @@
       <button role="tab" data-tab="pcs">PCs<span class="badge" id="pendingBadge" hidden></span></button>
       <button role="tab" data-tab="audit">Activity</button>
       <button role="tab" data-tab="reports">Reports<span class="badge" id="reportBadge" hidden></span></button>
+      <button role="tab" data-tab="exams" hidden>Exams</button>
       <button role="tab" data-tab="staff" hidden>Staff</button>
     </nav>
     <div class="me"><span class="role-pill" id="rolePill" hidden></span><a href="poster.html" target="_blank">Entrance poster</a><a href="/kiosk" target="_blank">Kiosk</a><a href="/auth/logout">Sign out</a></div>
@@ -364,6 +365,40 @@
       </div>
       <p class="muted" id="rhelp"></p>
       <div class="tablewrap"><table id="rtable"><thead><tr><th>When</th><th>Patron</th><th>Why</th><th>Report</th><th>By</th><th>Decision</th><th></th></tr></thead><tbody></tbody></table></div>
+    </section>
+
+    <!-- EXAMS (super admins only) -->
+    <section id="tab-exams" class="tab" hidden>
+      <div class="panel">
+        <h2>New online exam</h2>
+        <p class="muted">Reserve PCs for an exam. Candidates type the one exam code shown here at any reserved PC during the exam, and the exam page opens. Those PCs are not given to other patrons.</p>
+        <form id="examForm" class="examform">
+          <label>Exam title<input name="title" maxlength="80" placeholder="e.g. Maths – Grade 10" required></label>
+          <label>Exam link (the page candidates must open)<input name="url" type="url" placeholder="https://exam.example.org/start" required></label>
+          <div class="row2">
+            <label>Starts at<input name="start" type="datetime-local" required></label>
+            <label>Duration (minutes)<input name="duration" type="number" min="1" max="600" value="60" required></label>
+          </div>
+          <label>During the exam the PC is
+            <select name="lockdown">
+              <option value="locked">Locked to the exam page only (no other sites, no desktop)</option>
+              <option value="sites">The exam page plus a few allowed websites</option>
+              <option value="free">Free: the normal desktop, with the exam page opened</option>
+            </select>
+          </label>
+          <label id="allowedRow" hidden>Allowed websites (one per line, e.g. dictionary.example.org)<textarea name="allowed" rows="3" placeholder="dictionary.example.org&#10;calculator.example.org"></textarea></label>
+          <label>Candidates (one name per line, optional)<textarea name="candidates" rows="3" placeholder="Sara Ait&#10;Omar Benali"></textarea></label>
+          <div>
+            <div class="exampc-head"><strong>Reserve these PCs</strong> <span class="muted small" id="examPcCount">0 selected</span> <input id="examPcSearch" type="search" placeholder="Filter by name or zone" class="small"></div>
+            <div class="exampc-list" id="examPcList"></div>
+          </div>
+          <div class="actions"><button class="btn">Create exam</button></div>
+        </form>
+      </div>
+      <div class="panel">
+        <h2>Exams</h2>
+        <div id="examList"></div>
+      </div>
     </section>
 
     <!-- STAFF (super admins only) -->

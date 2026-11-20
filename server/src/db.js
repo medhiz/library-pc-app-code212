@@ -266,6 +266,24 @@ const SCHEMA = `
     at         BIGINT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS device_events_session ON device_events(session_id);
+  -- Online exams: a super admin reserves PCs, sets the exam link, time and duration, and the lockdown.
+  -- Candidates enter one shared code at a reserved PC and the exam opens.
+  CREATE TABLE IF NOT EXISTS exams (
+    id               BIGSERIAL PRIMARY KEY,
+    title            TEXT NOT NULL,
+    url              TEXT NOT NULL,
+    lockdown         TEXT NOT NULL,                  -- locked | sites | free
+    allowed          TEXT NOT NULL DEFAULT '[]',     -- JSON: extra allowed site domains (lockdown = sites)
+    candidates       TEXT NOT NULL DEFAULT '[]',     -- JSON: [{ name }] – who sits the exam (informational)
+    starts_at        BIGINT NOT NULL,
+    duration_minutes INTEGER NOT NULL,
+    code             TEXT NOT NULL,                  -- 6-digit code candidates enter at the PC
+    pc_ids           TEXT NOT NULL,                  -- JSON: reserved PC ids
+    cancelled        INTEGER NOT NULL DEFAULT 0,
+    created_by       TEXT NOT NULL,
+    created_at       BIGINT NOT NULL
+  );
+  ALTER TABLE sessions ADD COLUMN IF NOT EXISTS exam_id BIGINT REFERENCES exams(id) ON DELETE SET NULL;
 `;
 
 function toPg(sql) {

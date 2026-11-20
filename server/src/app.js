@@ -265,6 +265,7 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
     ['*', /^\/(display-settings|screens|assets)/, 'displays'],
     ['*', /^\/(users\/[^/]+\/limits|queue\/)/, 'patrons'],
     ['*', /^\/(pcs\/[^/]+\/[a-z-]+(\/end)?|broadcast)$/, 'pcs.control'],
+    ['*', /^\/exams/, 'superadmin'], // only super admins create or cancel exams (GET is caught above: any staff may look)
   ];
   function permissionFor(req) {
     if (req.method === 'POST' && req.path === '/bulk') return BULK_PERM[req.body && req.body.action] || 'pcs.control';
@@ -300,6 +301,12 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
     res.json({ ok: true });
   }));
   admin.post('/reports/:id/dismiss', h(async (req, res) => { await library.dismissReport(Number(req.params.id), req.body.note, actor(req)); res.json({ ok: true }); }));
+  // Exams (super admins). GET is open to any staff so they can see the schedule; the code is shown to super admins only.
+  admin.get('/exams', h(async (req, res) => {
+    res.json({ exams: await library.allExams({ withCode: auth.isSuper(req.user) }), super: auth.isSuper(req.user) });
+  }));
+  admin.post('/exams', h(async (req, res) => res.json(await library.createExam(req.body, actor(req)))));
+  admin.post('/exams/:id/cancel', h(async (req, res) => { await library.cancelExam(Number(req.params.id), actor(req)); res.json({ ok: true }); }));
   admin.get('/snapshot', h(async (req, res) => res.json(await library.snapshot())));
   admin.get('/settings', (req, res) => res.json(library.settings()));
   admin.put('/settings', h(async (req, res) => res.json(await library.updateSettings(req.body, actor(req)))));

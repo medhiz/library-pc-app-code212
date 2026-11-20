@@ -8,6 +8,7 @@
   let view = null;
   let resTimerBase = null; // { ms, at }
   let idleTimer = null;
+  let examTick = null;
 
   const mmss = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
@@ -22,6 +23,7 @@
 
   function render() {
     if (!view) return;
+    clearInterval(examTick); examTick = null;
     $('trackNote').hidden = !view.tracking;
     $('pcNumber').textContent = view.pc.name || `#${view.pc.number}`;
     const ready = view.phase === 'ready';
@@ -33,6 +35,8 @@
     if (view.state === 'closed') return setMessage('The library is closed', view.closedMessage || 'Computers are closed for today.');
     if (view.state === 'disabled') return setMessage('Out of service', view.disabledReason || 'Please use another computer.', { danger: true });
     if (view.connection !== 'online') return setMessage('Connecting…', 'This computer cannot reach the library server right now. If this lasts, please ask staff.', { spinner: true });
+    // Online exam: this PC is reserved. Candidates type the shared exam code to begin (open exam is shown by the exam window).
+    if (view.exam && view.exam.phase !== 'open' && !view.session) return renderExamWait();
 
     $('message').hidden = true;
     $('setupPanel').hidden = true;
@@ -77,6 +81,25 @@
     if (!resTimerBase) return;
     const left = resTimerBase.ms - (Date.now() - resTimerBase.at);
     $('statusBadge').textContent = `Reserved – waiting ${mmss(left)}`;
+  }
+
+  function renderExamWait() {
+    const ex = view.exam;
+    $('message').hidden = true; $('setupPanel').hidden = true; $('qrPanel').hidden = true;
+    $('codePanel').hidden = false;
+    $('trackNote').hidden = true;
+    const badge = $('statusBadge'); badge.className = 'status reserved'; badge.textContent = 'Exam';
+    const ready = ex.phase === 'ready' || Date.now() >= ex.startsAt;
+    const at = new Date(ex.startsAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    if (ready) {
+      $('codeHint').textContent = `${ex.title} — enter your exam code to begin.`;
+      if (!busy) setResult('');
+    } else {
+      $('codeHint').textContent = `${ex.title} — starts at ${at}.`;
+      setResult(`Starts in ${mmss(ex.startsAt - Date.now())}`, true);
+      examTick = setInterval(render, 1000);
+    }
+    document.querySelectorAll('#keypad button').forEach((b) => { b.disabled = !ready || busy; });
   }
 
   function drawDigits() {

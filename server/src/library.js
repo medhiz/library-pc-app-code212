@@ -303,13 +303,15 @@ class Library extends EventEmitter {
     if (!pc) return null;
     const session = await this.openSessionForPc(id);
     const reservation = session ? null : await this.pendingReservationForPc(id);
+    const exam = session && session.exam_id ? await this.getExam(session.exam_id) : (session ? null : await this.examForPc(id));
     let state = 'free';
     if (pc.disabled) state = 'disabled';
-    else if (session) state = 'in_use';
+    else if (session) state = session.exam_id ? 'exam' : 'in_use';
+    else if (exam) state = 'exam';
     else if (this.inMaintenance(pc)) state = 'maintenance';
     else if (reservation) state = 'reserved';
     else if (!this.hours().open) state = 'closed';
-    return { pc, state, session, reservation, online: this.online.has(id) };
+    return { pc, state, session, reservation, exam, online: this.online.has(id) };
   }
 
   /** Message pushed to a PC client describing what to display. */
@@ -335,8 +337,14 @@ class Library extends EventEmitter {
       qrUrl: null,
       session: null,
       reservation: null,
+      exam: null,
     };
     if (st.state === 'free' || st.state === 'reserved') out.qrUrl = this.pcQrUrl(id);
+    if (st.exam) {
+      // Held for an exam: before the window show a countdown + keypad; once a candidate has started, open the exam.
+      const open = !!(st.session && st.session.exam_id);
+      out.exam = this.examPayload(st.exam, open ? 'open' : (t >= st.exam.starts_at ? 'ready' : 'waiting'), t);
+    }
     if (st.session) {
       const u = st.session.user_id ? await this.getUser(st.session.user_id) : null;
       const ext = await this.extendCheck(st.session);
@@ -622,7 +630,8 @@ class Library extends EventEmitter {
         AND NOT EXISTS (SELECT 1 FROM reservations r WHERE r.pc_id = p.id AND r.status = 'pending')
         AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.pc_id = p.id AND s.ended_at IS NULL)
       ORDER BY p.number`, [this.now()]);
-    return rows.filter((p) => this.online.has(p.id));
+    const held = await this.heldExamPcIds();
+    return rows.filter((p) => this.online.has(p.id) && !held.has(p.id));
   }
 
   reserve(userId, { pcId = null, source = 'entrance' } = {}) {
@@ -707,8 +716,23 @@ class Library extends EventEmitter {
     const t = this.now();
     const f = this.codeFails.get(pcId);
     if (f && f.lockedUntil > t) throw new AppError('locked', `Too many wrong codes. Try again in ${Math.ceil((f.lockedUntil - t) / 1000)} s.`);
+    const digits = typeof code === 'string' && /^\d{6}$/.test(code);
     const r = await this.pendingReservationForPc(pcId);
-    const ok = r && typeof code === 'string' && /^\d{6}$/.test(code) && crypto.timingSafeEqual(Buffer.from(code), Buffer.from(r.code));
+    // Exam PC (no normal reservation): accept the shared exam code once the exam window has started.
+    const exam = r ? null : await this.examForPc(pcId, t);
+    if (exam) {
+      const open = t >= exam.starts_at && t < this.examWindowEnd(exam);
+      const ok = open && digits && crypto.timingSafeEqual(Buffer.from(code), Buffer.from(exam.code));
+      if (!ok) {
+        const nf = { fails: (f && f.lockedUntil > t - MIN ? f.fails : 0) + 1, lockedUntil: 0 };
+        if (nf.fails >= 5) { nf.lockedUntil = t + MIN; nf.fails = 0; }
+        this.codeFails.set(pcId, nf);
+        throw new AppError('bad_code', open ? 'That exam code is not right. Ask the person running the exam.' : `The exam has not started yet (starts at ${new Date(exam.starts_at).toLocaleTimeString()}).`);
+      }
+      this.codeFails.delete(pcId);
+      return this.startExamSession(pcId, exam);
+    }
+    const ok = r && digits && crypto.timingSafeEqual(Buffer.from(code), Buffer.from(r.code));
     if (!ok) {
       const nf = { fails: (f && f.lockedUntil > t - MIN ? f.fails : 0) + 1, lockedUntil: 0 };
       if (nf.fails >= 5) { nf.lockedUntil = t + MIN; nf.fails = 0; }
@@ -1178,6 +1202,12 @@ class Library extends EventEmitter {
       for (const p of await this.db.all('SELECT id FROM pcs WHERE maintenance_until IS NOT NULL AND maintenance_until <= ?', [t])) {
         await this.endMaintenance(p.id, 'system', { notifyPc: false });
       }
+      // Exams: when a window ends (or an exam is cancelled), refresh its PCs so they leave exam mode.
+      const liveNow = new Map((await this.liveExams(t)).map((e) => [e.id, e]));
+      for (const [id, pcIds] of (this.liveExamCache || new Map())) {
+        if (!liveNow.has(id)) for (const pid of pcIds) this.fire('pc', pid);
+      }
+      this.liveExamCache = new Map([...liveNow].map(([id, e]) => { try { return [id, JSON.parse(e.pc_ids)]; } catch { return [id, []]; } }));
       const h = this.hours(t);
       for (const s of await this.db.all('SELECT id, ends_at FROM sessions WHERE ended_at IS NULL AND ends_at <= ?', [t])) {
         await this.endSession(s.id, h.closeAt !== null && s.ends_at >= h.closeAt ? 'closed' : 'time_up', 'system');
@@ -1248,12 +1278,17 @@ class Library extends EventEmitter {
     ]);
     const sessBy = new Map(sessions.map((s) => [s.pc_id, s]));
     const resBy = new Map(reservations.map((r) => [r.pc_id, r]));
+    const live = await this.liveExams(t);
+    const examBy = new Map();
+    for (const e of live) for (const id of (() => { try { return JSON.parse(e.pc_ids); } catch { return []; } })()) if (!examBy.has(id)) examBy.set(id, e);
     const pcs = pcRows.map((pc) => {
       const s = sessBy.get(pc.id);
       const r = s ? null : resBy.get(pc.id);
+      const ex = (s && s.exam_id) ? live.find((e) => e.id === s.exam_id) : (s ? null : examBy.get(pc.id));
       let state = 'free';
       if (pc.disabled) state = 'disabled';
-      else if (s) state = 'in_use';
+      else if (s) state = s.exam_id ? 'exam' : 'in_use';
+      else if (ex) state = 'exam';
       else if (this.inMaintenance(pc)) state = 'maintenance';
       else if (r) state = 'reserved';
       else if (!h.open) state = 'closed';
@@ -1262,14 +1297,15 @@ class Library extends EventEmitter {
         id: pc.id, number: pc.number, name: pc.name, location: pc.location,
         disabled: !!pc.disabled, disabledReason: pc.disabled_reason, online,
         lastSeen: pc.last_seen, version: pc.client_version, hostname: pc.hostname, enrolled: !!pc.token_hash, tokenCreatedAt: pc.token_created_at,
-        state: online || ['disabled', 'in_use', 'maintenance'].includes(state) ? state : 'offline',
+        state: online || ['disabled', 'in_use', 'maintenance', 'exam'].includes(state) ? state : 'offline',
         maintenance: state === 'maintenance' ? { until: pc.maintenance_until, by: pc.maintenance_by } : null,
+        exam: ex ? { id: ex.id, title: ex.title, startsAt: Number(ex.starts_at), endsAt: this.examWindowEnd(ex), lockdown: ex.lockdown, status: this.examStatus(ex, t), inProgress: !!(s && s.exam_id) } : null,
         session: s ? { id: s.id, user: s.user_id ? { id: s.user_id, email: s.email, name: s.user_name } : null, guestLabel: s.guest_label, startedAt: s.started_at, endsAt: s.ends_at, remainingMs: Math.max(0, s.ends_at - t), extensions: s.extensions } : null,
         reservation: r ? { id: r.id, user: r.user_id ? { id: r.user_id, email: r.email, name: r.user_name } : null, arriveBy: r.arrive_by, createdAt: r.created_at, source: r.source } : null,
         devices: this.devicesView(pc), power: this.powerView(pc), accounts: this.accountsView(pc),
       };
     });
-    const counts = { total: pcs.length, free: 0, reserved: 0, in_use: 0, disabled: 0, offline: 0, closed: 0, maintenance: 0 };
+    const counts = { total: pcs.length, free: 0, reserved: 0, in_use: 0, disabled: 0, offline: 0, closed: 0, maintenance: 0, exam: 0 };
     for (const p of pcs) counts[p.state] = (counts[p.state] || 0) + 1;
     const layout = await this.db.one('SELECT id, updated_at FROM layouts WHERE active');
     const pendingDevices = (await this.db.one("SELECT COUNT(*) n FROM device_requests WHERE status = 'pending'")).n;
@@ -1386,5 +1422,6 @@ require('./library-power')(Library, AppError);
 require('./library-activity')(Library, AppError);
 require('./library-accounts')(Library, AppError);
 require('./library-staff')(Library, AppError);
+require('./library-exams')(Library, AppError);
 
 module.exports = { Library, AppError, DEFAULT_SETTINGS, sha256 };

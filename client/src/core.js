@@ -127,9 +127,10 @@ class PcClient extends EventEmitter {
         if (Array.isArray(msg.warnMinutes)) this.warnMinutes = msg.warnMinutes;
         // A session we already ended locally (time up / patron ended) may still show as
         // in_use for a few seconds until the server catches up – never resurrect it.
-        if (msg.state === 'in_use' && msg.session && this.endedIds.has(msg.session.id)) {
+        const hasSession = !!msg.session && (msg.state === 'in_use' || msg.state === 'exam'); // exam sits are sessions too
+        if (hasSession && this.endedIds.has(msg.session.id)) {
           this.send({ type: 'session_ended', sessionId: msg.session.id, reason: 'time_up' });
-        } else if (msg.state === 'in_use' && msg.session) {
+        } else if (hasSession) {
           const endsAtMono = mono() + msg.session.remainingMs;
           if (!this.session || this.session.id !== msg.session.id) {
             if (this.session) this.endSession('replaced');
@@ -295,7 +296,8 @@ class PcClient extends EventEmitter {
   view() {
     const s = this.server;
     let state = s ? s.state : 'free';
-    if (this.session) state = 'in_use';
+    const examOpen = !!(s && s.exam && s.exam.phase === 'open');
+    if (this.session) state = examOpen ? 'exam' : 'in_use';
     else if (state === 'in_use') state = 'free'; // server will correct us momentarily
     return {
       connection: this.connection,
@@ -308,6 +310,7 @@ class PcClient extends EventEmitter {
       closedMessage: s ? s.closedMessage || '' : '',
       qrSvg: s && this.connection === 'online' ? s.qrSvg || null : null,
       reservationRemainingMs: s && s.reservation ? s.reservation.arriveByRemainingMs : null,
+      exam: s ? s.exam || null : null, // online exam: held PC (keypad for the exam code) or an open exam
       session: this.session ? { id: this.session.id, displayName: this.session.displayName, remainingMs: this.remainingMs(), extend: this.session.extend || null } : null,
     };
   }

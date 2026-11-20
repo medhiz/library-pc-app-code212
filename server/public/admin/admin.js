@@ -8,7 +8,7 @@
   const hm = (t) => (t ? new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '–');
   const mins = (ms) => Math.max(0, Math.ceil(ms / 60000));
   const mmss = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); const h = Math.floor(s / 3600); const m = Math.floor((s % 3600) / 60); const r = s % 60; return (h ? `${h}:${String(m).padStart(2, '0')}` : `${m}`) + `:${String(r).padStart(2, '0')}`; };
-  const STATE_LABEL = { free: 'Free', reserved: 'Reserved', in_use: 'In use', offline: 'Offline', disabled: 'Disabled', closed: 'Closed', maintenance: 'Maintenance' };
+  const STATE_LABEL = { free: 'Free', reserved: 'Reserved', in_use: 'In use', offline: 'Offline', disabled: 'Disabled', closed: 'Closed', maintenance: 'Maintenance', exam: 'Exam' };
   const REASON = { time_up: 'Time up', user: 'Patron', admin: 'Staff', pc_disabled: 'PC disabled', pc_offline: 'PC offline', closed: 'Closing time' };
 
   let snap = null; let snapAt = 0; let filter = 'all'; let openPc = null; let openUser = null;
@@ -118,7 +118,7 @@
     $$('.tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === name)));
     $$('.tab').forEach((s) => { s.hidden = s.id !== `tab-${name}`; });
     if (name !== 'map' && window.MapEditor) window.MapEditor.hide();
-    ({ map: () => window.MapEditor && window.MapEditor.show(), stats: loadStats, history: loadHistory, users: loadUsers, settings: loadSettings, pcs: renderPcTable, audit: loadAudit, reports: loadReports, staff: loadStaff, displays: () => window.Displays && window.Displays.show() })[name]?.();
+    ({ map: () => window.MapEditor && window.MapEditor.show(), stats: loadStats, history: loadHistory, users: loadUsers, settings: loadSettings, pcs: renderPcTable, audit: loadAudit, reports: loadReports, exams: loadExams, staff: loadStaff, displays: () => window.Displays && window.Displays.show() })[name]?.();
     try { localStorage.setItem('lpc-tab', name); } catch { /* ignore */ }
   }
   $$('.tabs button').forEach((b) => { b.onclick = () => showTab(b.dataset.tab); });
@@ -187,7 +187,7 @@
     $('#queueList').innerHTML = line.map((e) => `<li><span class="who">${esc(e.name || e.email)} <span class="muted">${esc(e.email)}</span></span>
       <span class="muted">waiting ${mins(snap.serverTime - e.created_at)} min</span><button class="btn danger small" data-unqueue="${e.id}">Remove</button></li>`).join('');
     $('#kpis').innerHTML = `
-      ${kpi(c.free || 0, 'Free')}${kpi(c.reserved || 0, 'Reserved')}${kpi(c.in_use || 0, 'In use')}${kpi(line.length, 'Waiting in line')}${kpi(c.offline || 0, 'Offline')}${kpi(c.disabled || 0, 'Disabled')}
+      ${kpi(c.free || 0, 'Free')}${kpi(c.reserved || 0, 'Reserved')}${kpi(c.in_use || 0, 'In use')}${kpi(line.length, 'Waiting in line')}${kpi(c.offline || 0, 'Offline')}${kpi(c.disabled || 0, 'Disabled')}${c.exam ? kpi(`<span style="color:var(--exam)">${c.exam}</span>`, 'In exam') : ''}
       ${kpi(st.sessionsToday, 'Sessions today')}${kpi(st.uniqueUsers, 'Patrons today')}${kpi(`${st.avgMinutes}<small> min</small>`, 'Avg session')}${kpi(`${st.avgWaitMinutes}<small> min</small>`, 'Avg wait in line')}${kpi(st.noShows, 'No-shows today')}${kpi(missingAll.length ? `<span style="color:var(--danger)">${missingAll.length}</span>` : 0, 'Peripherals missing')}
       <div class="kpi hours"><div class="k">Sessions started by hour</div><div class="bars">${shown.map((n, i) => `<div style="height:${(n / max) * 100}%" title="${lo + i}:00 – ${n}"></div>`).join('')}</div>
       <div class="bars-x"><span>${lo}:00</span><span>${lo + shown.length - 1}:00</span></div></div>`;
@@ -981,6 +981,7 @@
     for (const p of Object.keys(ME.allPermissions)) document.body.classList.toggle(`no-${p.replace('.', '-')}`, !may(p));
     const hideTab = (name, hide) => { const b = $(`.tabs button[data-tab="${name}"]`); if (b) b.hidden = hide; };
     hideTab('staff', !isSuper());
+    hideTab('exams', !isSuper());
     hideTab('settings', !may('settings'));
     hideTab('audit', !may('audit'));
     hideTab('displays', !may('displays'));
@@ -1088,6 +1089,78 @@
     if (!b) return;
     const r = await ask(`Remove ${b.dataset.remove}`, [{ type: 'note', label: 'They lose access to the dashboard at once.' }], 'Remove');
     if (r) act(async () => { await api('DELETE', `/api/admin/staff/${encodeURIComponent(b.dataset.remove)}`); await loadStaff(); }, 'Removed');
+  });
+
+  // ------------------------------------------------------------ exams (super admins)
+  const examPcSel = new Set();
+  const EXAM_STATUS = { scheduled: 'Scheduled', active: 'In progress', done: 'Finished', cancelled: 'Cancelled' };
+  const examDT = (ms) => new Date(ms).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+  function renderExamPcList() {
+    const box = $('#examPcList'); if (!box) return;
+    const q = ($('#examPcSearch').value || '').toLowerCase();
+    const pcs = (snap ? snap.pcs : []).filter((p) => p.state !== 'disabled')
+      .filter((p) => !q || p.name.toLowerCase().includes(q) || (p.location || '').toLowerCase().includes(q));
+    box.innerHTML = pcs.map((p) => `<label class="exampc${examPcSel.has(p.id) ? ' on' : ''}"><input type="checkbox" value="${esc(p.id)}"${examPcSel.has(p.id) ? ' checked' : ''}>
+      <span>${esc(p.name)}</span><span class="tag ${p.state}">${STATE_LABEL[p.state] || p.state}</span>${p.location ? `<span class="muted small">${esc(p.location)}</span>` : ''}${p.exam ? ' <span class="tag exam">exam</span>' : ''}</label>`).join('')
+      || '<p class="muted small">No PCs match.</p>';
+    $('#examPcCount').textContent = `${examPcSel.size} selected`;
+  }
+  function bindExamForm() {
+    const f = $('#examForm'); if (!f || f._bound) return; f._bound = true;
+    f.elements.lockdown.addEventListener('change', () => { $('#allowedRow').hidden = f.elements.lockdown.value !== 'sites'; });
+    $('#examPcSearch').addEventListener('input', renderExamPcList);
+    $('#examPcList').addEventListener('change', (e) => {
+      const cb = e.target.closest('input[type=checkbox]'); if (!cb) return;
+      if (cb.checked) examPcSel.add(cb.value); else examPcSel.delete(cb.value);
+      cb.closest('.exampc').classList.toggle('on', cb.checked);
+      $('#examPcCount').textContent = `${examPcSel.size} selected`;
+    });
+    f.onsubmit = (e) => {
+      e.preventDefault();
+      const start = f.elements.start.value ? new Date(f.elements.start.value).getTime() : NaN;
+      if (!Number.isFinite(start)) return toast('Choose a start time.', true);
+      if (!examPcSel.size) return toast('Choose at least one PC.', true);
+      const body = {
+        title: f.elements.title.value, url: f.elements.url.value, lockdown: f.elements.lockdown.value,
+        startsAt: start, durationMinutes: Number(f.elements.duration.value),
+        allowed: f.elements.lockdown.value === 'sites' ? f.elements.allowed.value.split('\n').map((x) => x.trim()).filter(Boolean) : [],
+        candidates: f.elements.candidates.value.split('\n').map((x) => x.trim()).filter(Boolean),
+        pcIds: [...examPcSel],
+      };
+      act(async () => {
+        const ex = await api('POST', '/api/admin/exams', body);
+        f.reset(); examPcSel.clear(); $('#allowedRow').hidden = true; renderExamPcList();
+        await loadExams();
+        await ask(`Exam created — code ${ex.code}`, [{ type: 'note', label: `Candidates type ${ex.code} at any of the ${ex.pcIds.length} reserved PC(s) during the exam to open "${ex.title}". The code is also shown in the list below.` }], 'OK');
+      }, 'Exam created');
+    };
+  }
+  async function loadExams() {
+    bindExamForm(); renderExamPcList();
+    let d;
+    try { d = await api('GET', '/api/admin/exams'); } catch (e) { return toast(e.message, true); }
+    const byName = (ids) => ids.map((id) => { const p = snap && snap.pcs.find((x) => x.id === id); return p ? p.name : id; });
+    $('#examList').innerHTML = d.exams.map((e) => {
+      const pcs = byName(e.pcIds);
+      const live = e.status === 'scheduled' || e.status === 'active';
+      const lock = { locked: 'Locked to the exam page', sites: 'Exam page + allowed sites', free: 'Free desktop' }[e.lockdown];
+      return `<div class="examrow ${e.status}">
+        <div class="examrow-main">
+          <div><strong>${esc(e.title)}</strong> <span class="tag ${e.status === 'active' ? 'exam' : e.status === 'cancelled' || e.status === 'done' ? 'offline' : 'reserved'}">${EXAM_STATUS[e.status]}</span></div>
+          <div class="muted small">${examDT(e.startsAt)} · ${e.durationMinutes} min · ${esc(lock)} · <a href="${esc(e.url)}" target="_blank" rel="noopener">exam link</a></div>
+          <div class="muted small">${pcs.length} PC(s): ${esc(pcs.join(', '))}${e.candidates.length ? ` · ${e.candidates.length} candidate(s)` : ''}</div>
+        </div>
+        <div class="examrow-side">
+          ${e.code ? `<div class="examcode" title="Candidates type this at the PC">${esc(e.code)}</div>` : ''}
+          ${live ? `<button class="btn danger small" data-examcancel="${e.id}">Cancel</button>` : ''}
+        </div></div>`;
+    }).join('') || '<p class="muted">No exams yet.</p>';
+  }
+  $('#examList').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-examcancel]'); if (!b) return;
+    const r = await ask('Cancel this exam?', [{ type: 'note', label: 'The PCs are freed. Any candidate currently in the exam is signed out.' }], 'Cancel exam');
+    if (r) act(async () => { await api('POST', `/api/admin/exams/${b.dataset.examcancel}/cancel`); await loadExams(); }, 'Exam cancelled');
   });
 
   connect();

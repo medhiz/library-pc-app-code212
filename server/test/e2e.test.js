@@ -1450,3 +1450,68 @@ test("peripherals: an unplug is written into that patron's history (PC history, 
   await until(async () => (await srv.db.one("SELECT COUNT(*) n FROM device_events WHERE status = 'returned' AND session_id = ?", [sid])).n === 1);
   await srv.db.run('UPDATE pcs SET devices_baseline = NULL, devices_missing = NULL WHERE id = ?', [pcId]);
 });
+
+test('exams: a super admin reserves PCs, candidates enter one code during the window, the PC opens the exam locked', async () => {
+  const sup = await login('admin@library.org');
+  const adm = await login('examadmin@library.org');
+  await adm('GET', '/api/me');
+  await sup('PUT', '/api/admin/staff', { email: 'examadmin@library.org', role: 'admin', permissions: ['pcs.control'] });
+
+  const examPc = pcs.find((p) => p.view().state === 'free' && srv.library.online.has(p.cfg.pcId));
+  const t0 = srv.library.now();
+  const bad = await sup('POST', '/api/admin/exams', { title: 'Math', url: 'notaurl', lockdown: 'locked', startsAt: t0, durationMinutes: 60, pcIds: [examPc.cfg.pcId] });
+  assert.equal(bad.status, 400, 'bad url refused');
+  // Admin (not super) can't create but can see the list (without the code).
+  assert.equal((await adm('POST', '/api/admin/exams', { title: 'X', url: 'https://e.org', lockdown: 'locked', startsAt: t0, durationMinutes: 60, pcIds: [examPc.cfg.pcId] })).status, 403);
+
+  const created = await sup('POST', '/api/admin/exams', {
+    title: 'Math exam', url: 'https://exam.example.org/test', lockdown: 'sites',
+    allowed: ['dictionary.example.org', 'https://calc.example.org/x'], candidates: ['Sara', 'Omar'],
+    startsAt: t0, durationMinutes: 60, pcIds: [examPc.cfg.pcId],
+  });
+  assert.equal(created.status, 200);
+  const code = created.body.code;
+  assert.match(code, /^\d{6}$/);
+  assert.deepEqual(created.body.allowed.sort(), ['calc.example.org', 'dictionary.example.org']);
+
+  // The reserved PC is held: a normal patron is never sent to it, and the PC shows exam mode.
+  await until(() => examPc.view().state === 'exam');
+  assert.equal(examPc.view().exam.mode, 'sites');
+  assert.equal(examPc.view().exam.phase, 'ready'); // window already started
+  const free = await srv.library.freeOnlinePcs();
+  assert.ok(!free.some((p) => p.id === examPc.cfg.pcId), 'held PC not offered to patrons');
+  // Admin sees the exam but not the code; super admin sees the code.
+  assert.equal((await adm('GET', '/api/admin/exams')).body.exams.find((e) => e.id === created.body.id).code, undefined);
+  assert.equal((await sup('GET', '/api/admin/exams')).body.exams.find((e) => e.id === created.body.id).code, code);
+
+  // Wrong code refused; the shared code starts the exam session.
+  assert.equal((await examPc.confirmCode(code === '000000' ? '111111' : '000000')).ok, false);
+  assert.equal((await examPc.confirmCode(code)).ok, true);
+  await until(() => examPc.session);
+  const v = examPc.view();
+  assert.equal(v.exam.phase, 'open');
+  assert.equal(v.exam.url, 'https://exam.example.org/test');
+  assert.deepEqual(v.exam.allowed.sort(), ['calc.example.org', 'dictionary.example.org']);
+  const sess = await srv.db.one('SELECT guest_label, exam_id, ends_at FROM sessions WHERE pc_id = ? AND ended_at IS NULL', [examPc.cfg.pcId]);
+  assert.equal(sess.guest_label, 'Exam: Math exam');
+  assert.equal(sess.ends_at, t0 + 60 * 60000);
+  assert.ok((await srv.db.all("SELECT 1 FROM audit WHERE action = 'exam.start'")).length >= 1);
+
+  // Cancelling the exam ends the session and frees the PC.
+  await sup('POST', `/api/admin/exams/${created.body.id}/cancel`);
+  await until(() => !examPc.session && examPc.view().state !== 'exam');
+  assert.equal((await srv.library.heldExamPcIds()).has(examPc.cfg.pcId), false);
+});
+
+test('exams: before the start time the code is refused with a "not started yet" message', async () => {
+  const sup = await login('admin@library.org');
+  const pc = pcs.find((p) => p.view().state === 'free' && srv.library.online.has(p.cfg.pcId));
+  const future = srv.library.now() + 60 * 60000;
+  const ex = await sup('POST', '/api/admin/exams', { title: 'Later', url: 'https://later.example.org', lockdown: 'locked', startsAt: future, durationMinutes: 30, pcIds: [pc.cfg.pcId] });
+  await until(() => pc.view().exam && pc.view().exam.phase === 'waiting');
+  const r = await pc.confirmCode(ex.body.code);
+  assert.equal(r.ok, false);
+  assert.match(r.error, /not started yet/i);
+  await sup('POST', `/api/admin/exams/${ex.body.id}/cancel`);
+  await until(() => pc.view().state !== 'exam');
+});

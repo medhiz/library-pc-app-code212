@@ -15,7 +15,7 @@ const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
 const { EventEmitter } = require('events');
-const { app, BrowserWindow, ipcMain, screen, powerSaveBlocker } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, powerSaveBlocker, shell } = require('electron');
 const { loadConfig } = require('./config');
 const { UiClient } = require('./service/ipc');
 const { RemoteView } = require('./remote');
@@ -41,6 +41,7 @@ const serviceMode = process.argv.includes('--from-service') || (cfg && cfg.mode 
 let link;                         // UiClient (service) or in-process link (standalone)
 let serviceExe = null;            // for --keyblock
 let lockWins = []; let timerWin = null; let noticeWin = null;
+let examWin = null; let examMoveTimer = null; let examUrlOpened = null; // online exam: locked browser (locked/sites) or the URL opened in free mode
 let allowQuit = false;
 let lastView = null;
 let keyblock = null;
@@ -278,18 +279,88 @@ function updateAppTracking(view) {
   }
 }
 
+// ------------------------------------------------------------------ online exam
+/** Which hosts the exam browser may reach: the exam page's own host, plus any allowed sites (and sub-domains). */
+function examAllowed(exam) {
+  const hosts = [];
+  try { hosts.push(new URL(exam.url).hostname.toLowerCase()); } catch { /* bad url */ }
+  for (const d of exam.allowed || []) hosts.push(String(d).toLowerCase());
+  return (host) => { host = String(host || '').toLowerCase(); return hosts.some((h) => host === h || host.endsWith(`.${h}`)); };
+}
+
+/** Full-screen locked browser for the exam (modes 'locked' and 'sites'). The desktop is never exposed. */
+function showExam(exam) {
+  if (examWin && examWin._url === exam.url) { keepExamOnTop(); return; }
+  closeExam();
+  const d = screen.getPrimaryDisplay();
+  const allowed = examAllowed(exam);
+  examWin = new BrowserWindow({
+    x: d.bounds.x, y: d.bounds.y, width: d.bounds.width, height: d.bounds.height,
+    show: false, frame: false, kiosk: !cfg.devMode, fullscreen: true, alwaysOnTop: true,
+    skipTaskbar: true, minimizable: false, closable: false, autoHideMenuBar: true,
+    backgroundColor: '#0f2233', title: 'Exam',
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, partition: 'exam', spellcheck: false },
+  });
+  examWin._url = exam.url;
+  examWin.setAlwaysOnTop(true, 'screen-saver', 2); // above the lock screen
+  examWin.setVisibleOnAllWorkspaces(true);
+  // Stay on the exam page / allowed sites; block everything else and all pop-ups.
+  examWin.webContents.on('will-navigate', (e, url) => { try { if (!allowed(new URL(url).hostname)) e.preventDefault(); } catch { e.preventDefault(); } });
+  examWin.webContents.setWindowOpenHandler(({ url }) => {
+    try { if (allowed(new URL(url).hostname)) examWin.webContents.loadURL(url); } catch { /* blocked */ }
+    return { action: 'deny' };
+  });
+  examWin.webContents.on('before-input-event', (e, input) => {
+    const k = String(input.key).toLowerCase();
+    if (cfg.devMode && input.control && input.shift && k === 'q') { e.preventDefault(); allowQuit = true; app.quit(); return; }
+    // No reload/devtools/print/new-window shortcuts during an exam.
+    if ((input.control && ['r', 'n', 't', 'p', 'w'].includes(k)) || ['f5', 'f11', 'f12'].includes(k) || (input.alt && k === 'f4')) e.preventDefault();
+  });
+  examWin.webContents.on('render-process-gone', () => { if (examWin && !examWin.isDestroyed()) examWin.webContents.reload(); });
+  examWin.on('close', (e) => { if (!allowQuit) e.preventDefault(); });
+  examWin.loadURL(exam.url);
+  examWin.webContents.once('did-finish-load', () => { if (examWin) { examWin.show(); examWin.focus(); keepExamOnTop(); } });
+  clearInterval(examMoveTimer);
+  examMoveTimer = setInterval(keepExamOnTop, 1000);
+}
+
+function keepExamOnTop() {
+  if (examWin && !examWin.isDestroyed()) { examWin.setAlwaysOnTop(true, 'screen-saver', 2); examWin.moveTop(); }
+}
+
+function closeExam() {
+  clearInterval(examMoveTimer); examMoveTimer = null;
+  if (examWin) { examWin.removeAllListeners('close'); examWin.destroy(); examWin = null; }
+}
+
 function applyView(view) {
   updateAppTracking(view);
   lastView = view;
-  const shouldUnlock = view.phase === 'ready' && (view.session || view.maintenance);
+  const exam = view.phase === 'ready' && view.exam && view.exam.phase === 'open' ? view.exam : null;
+  const lockedExam = exam && exam.mode !== 'free';
+  if (lockedExam) {
+    // Keep the lock screen as a backdrop (desktop stays hidden) and put the exam browser on top.
+    lock();
+    showExam(exam);
+    if (timerWin) { timerWin.showInactive(); timerWin.moveTop(); } // show time left during the exam
+    examUrlOpened = null;
+    sendLockState();
+    return;
+  }
+  closeExam();
+  const freeExam = exam && exam.mode === 'free';
+  const shouldUnlock = view.phase === 'ready' && (view.session || view.maintenance || freeExam);
   if (shouldUnlock) unlock(); else lock();
-  if (!view.session && !view.maintenance && noticeWin) noticeWin.hide();
+  if (freeExam && examUrlOpened !== exam.url) { examUrlOpened = exam.url; shell.openExternal(exam.url).catch(() => {}); }
+  if (!exam) examUrlOpened = null;
+  if (!view.session && !view.maintenance && !exam && noticeWin) noticeWin.hide();
   sendLockState();
 }
 
 // Re-assert the lock screen in case another window tries to come in front.
 setInterval(() => {
   if (!cfg || cfg.devMode || !isLocked()) return;
+  if (examWin && !examWin.isDestroyed()) { keepExamOnTop(); return; } // during an exam the exam window stays on top of the lock
   const w = lockWins[0];
   if (!w.isFocused()) { w.setAlwaysOnTop(true, 'screen-saver'); w.moveTop(); w.focus(); }
 }, 1500);
