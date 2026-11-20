@@ -160,7 +160,8 @@
     $('staffErr').textContent = 'Checking…';
     const r = await lpc.staffUnlock($('staffPw').value, Number($('staffMin').value));
     $('staffPw').value = '';
-    if (r && r.ok) $('staff').close();
+    if (r && r.uninstall) $('staffErr').textContent = 'Removing Library PC from this computer…';
+    else if (r && r.ok) $('staff').close();
     else $('staffErr').textContent = (r && r.error) || 'Wrong password.';
   };
   $('staffAdmin').onclick = async () => {
@@ -168,7 +169,8 @@
     $('staffErr').textContent = 'Signing out the guest…';
     const r = await lpc.adminSwitch($('staffPw').value);
     $('staffPw').value = '';
-    if (r && r.ok) { $('staff').close(); }
+    if (r && r.uninstall) $('staffErr').textContent = 'Removing Library PC from this computer…';
+    else if (r && r.ok) { $('staff').close(); }
     else $('staffErr').textContent = (r && r.error) || 'Could not switch.';
   };
 

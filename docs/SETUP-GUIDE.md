@@ -316,6 +316,13 @@ To add programs to a PC so they are **not wiped**:
 
 ### 6.11 Switch to the admin account at the PC
 On the lock screen, press **Staff** (or Ctrl+Alt+Shift+F12), type the **staff password**, then **Sign in as admin**: the guest is signed out and Windows shows the sign-in screen, where staff sign in as the PC's **admin account** (its password is in the dashboard, a PC panel → *Accounts → Show admin password*). The guest's automatic sign-in comes back as soon as someone signs in, so the normal guest returns when the admin signs out.
+
+### 6.12 Remove the Library PC software from a PC
+Two ways:
+1. **From the dashboard** (super admin): the PC's panel → **Uninstall Library PC…** (type the PC name to confirm). The PC must be on.
+2. **At the PC with a code** (works offline): a super admin sets a secret **uninstall code** in **Staff → PC uninstall code**. Typing that code into the **staff-password box** on a PC's lock screen removes the Library PC software from that computer. The code is stored on each PC, so it works even when the PC can't reach the server. Change or clear it any time in the dashboard.
+
+Uninstalling turns off the guest auto-sign-in and removes the app and its service; the PC returns to a normal Windows sign-in. (The guest account and its leftover settings can then be cleaned up or the PC re-imaged.) Every uninstall is written to the Activity log. Keep the uninstall code secret — anyone who types it at a PC removes the software there.
 - Apps from the Microsoft Store that you add are remembered automatically too, so later sessions keep them.
 
 ### 6.7 Staff roles: super admins and admins

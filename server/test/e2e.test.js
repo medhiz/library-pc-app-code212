@@ -1639,3 +1639,30 @@ test('apps: the PC reports its apps and staff uninstall a removable one from the
   assert.equal((await adm('POST', `/api/admin/pcs/${pc.cfg.pcId}/apps/scan`)).status, 403);
   await sup('DELETE', '/api/admin/staff/appshelper@library.org');
 });
+
+test('uninstall code + remote uninstall: super admin only, and the code reaches PCs for offline use', async () => {
+  const sup = await login('admin@library.org');
+  const adm = await login('uninsthelper@library.org');
+  await adm('GET', '/api/me');
+  const pc = pcs.find((p) => p.view().state === 'free' && srv.library.online.has(p.cfg.pcId));
+  pc.cmds = []; pc.removeAllListeners('command'); pc.on('command', (m) => pc.cmds.push(m));
+
+  // Even an admin with every permission cannot set the code or uninstall – super admin only.
+  await sup('PUT', '/api/admin/staff', { email: 'uninsthelper@library.org', role: 'admin', permissions: ['pcs.manage', 'settings'] });
+  assert.equal((await adm('GET', '/api/admin/uninstall-code')).status, 403);
+  assert.equal((await adm('PUT', '/api/admin/uninstall-code', { code: 'REMOVE-1' })).status, 403);
+  assert.equal((await adm('POST', `/api/admin/pcs/${pc.cfg.pcId}/uninstall`)).status, 403);
+
+  assert.equal((await sup('PUT', '/api/admin/uninstall-code', { code: 'ab' })).status, 400, 'too short');
+  assert.equal((await sup('PUT', '/api/admin/uninstall-code', { code: 'REMOVE-7421' })).status, 200);
+  assert.equal((await sup('GET', '/api/admin/uninstall-code')).body.code, 'REMOVE-7421');
+  await until(() => pc.server && pc.server.uninstallCode === 'REMOVE-7421'); // reaches the PC (so it works offline)
+
+  assert.equal((await sup('POST', `/api/admin/pcs/${pc.cfg.pcId}/uninstall`)).status, 200);
+  await until(() => pc.cmds.some((m) => m.type === 'uninstall'));
+  assert.ok((await srv.db.all("SELECT 1 FROM audit WHERE action = 'pc.uninstall'")).length >= 1);
+
+  await sup('PUT', '/api/admin/uninstall-code', { code: '' });
+  await until(() => pc.server.uninstallCode === '');
+  await sup('DELETE', '/api/admin/staff/uninsthelper@library.org');
+});

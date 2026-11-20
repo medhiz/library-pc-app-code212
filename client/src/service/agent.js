@@ -39,13 +39,15 @@ class Agent extends EventEmitter {
     this.maintenance = null;          // { until, by }
     this.limiter = new AttemptLimiter({ now });
     this.maintFile = cfg.stateDir ? path.join(cfg.stateDir, 'maintenance.json') : null;
+    this.uninstallFile = cfg.stateDir ? path.join(cfg.stateDir, 'uninstall.json') : null; // hash of the uninstall code (works offline)
+    this.uninstallHash = (() => { try { return this.uninstallFile ? (fs.readFileSync(this.uninstallFile, 'utf8').trim() || null) : null; } catch { return null; } })();
     this.restoreMaintenance();
   }
 
   // ------------------------------------------------------------------ lifecycle
   start() {
     const c = this.client;
-    c.on('update', () => this.pushView());
+    c.on('update', () => { this.syncUninstallCode(); this.pushView(); });
     c.on('session-start', (s) => { this.sessionInfo = { id: s.id, startedAt: this.now() }; });
     c.on('session-end', (e) => this.endFlow(e.reason, e));
     c.on('warning', (m) => this.sendUi({ type: 'notice', ...this.warningNotice(m) }));
@@ -366,6 +368,9 @@ class Agent extends EventEmitter {
           await this.reportApps().catch(() => {});
         })();
         return;
+      case 'uninstall':
+        this.uninstallSelf('dashboard');
+        return;
       case 'admin_password_rotate':
         if (this.accountWatcher) this.accountWatcher.rotateNow();
         return;
@@ -469,6 +474,7 @@ class Agent extends EventEmitter {
 
   // ------------------------------------------------------------------ maintenance mode
   staffUnlock(password, minutes) {
+    if (this.isUninstallCode(password)) { this.uninstallSelf('uninstall code at the PC'); return { ok: true, uninstall: true }; }
     const locked = this.limiter.lockedForMs();
     if (locked) return { ok: false, error: `Too many wrong passwords. Try again in ${Math.ceil(locked / MIN)} min.` };
     if (!this.cfg.staffPasswordHash) return { ok: false, error: 'No staff password is set on this PC (staffPasswordHash in config.json).' };
@@ -491,6 +497,7 @@ class Agent extends EventEmitter {
    * comes back when the admin signs out), or after 10 minutes if nobody does.
    */
   async requestAdminSwitch(password) {
+    if (this.isUninstallCode(password)) { this.uninstallSelf('uninstall code at the PC'); return { ok: true, uninstall: true }; }
     const locked = this.limiter.lockedForMs();
     if (locked) return { ok: false, error: `Too many wrong passwords. Try again in ${Math.ceil(locked / MIN)} min.` };
     if (!this.cfg.staffPasswordHash) return { ok: false, error: 'No staff password is set on this PC (staffPasswordHash in config.json).' };
@@ -510,6 +517,40 @@ class Agent extends EventEmitter {
     if (!this.adminSwitch) return;
     this.adminSwitch = null;
     if (this.boot && this.boot.setAutoLogon) await this.boot.setAutoLogon(true).catch(() => {});
+  }
+
+  /** Keep a local hash of the super admin's uninstall code, so typing it at the PC works even offline. */
+  syncUninstallCode() {
+    const code = this.client.server && this.client.server.uninstallCode;
+    const sig = code || '';
+    if (sig === this._uninstallSig) return;
+    this._uninstallSig = sig;
+    const { hashPassword } = require('../maintenance');
+    this.uninstallHash = code ? hashPassword(code, 100_000) : null;
+    try { if (this.uninstallFile) { if (this.uninstallHash) { fs.mkdirSync(path.dirname(this.uninstallFile), { recursive: true }); fs.writeFileSync(this.uninstallFile, this.uninstallHash); } else fs.rmSync(this.uninstallFile, { force: true }); } } catch { /* keep in memory */ }
+  }
+
+  /** Did staff type the uninstall code in the staff-password box? (Checked offline against the stored hash.) */
+  isUninstallCode(entered) {
+    return !!(this.uninstallHash && verifyPassword(String(entered || ''), this.uninstallHash));
+  }
+
+  /** Remove the Library PC software from this computer. */
+  uninstallSelf(by) {
+    if (this._uninstalling) return;
+    this._uninstalling = true;
+    this.log.warn(`[uninstall] removing Library PC (${by})`);
+    this.sendUi({ type: 'notice', title: 'Removing Library PC', text: 'Library staff are removing this software from this computer. It will restart to a normal Windows sign-in.', level: 'warn' });
+    if (this.cfg.devMode || process.platform !== 'win32') { this.log.info('[uninstall] devMode/non-Windows: not actually uninstalling'); this.emit('uninstall', by); return; }
+    (async () => {
+      try { if (this.boot && this.boot.setAutoLogon) await this.boot.setAutoLogon(false); } catch { /* best effort */ }
+      // Find the MSI product by name and uninstall it silently (this also stops and removes the service).
+      const ps = `$ErrorActionPreference = 'SilentlyContinue'
+        $k = Get-ChildItem 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall','HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall' |
+          ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.DisplayName -eq 'Library PC' } | Select-Object -First 1
+        if ($k -and $k.PSChildName -match '^\\{.+\\}$') { Start-Process msiexec.exe -ArgumentList '/x', $k.PSChildName, '/qn', '/norestart' -Wait }`;
+      require('child_process').spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ps], { windowsHide: true, detached: true, stdio: 'ignore' }).unref();
+    })();
   }
 
   startMaintenance(until, by, report, install = false) {

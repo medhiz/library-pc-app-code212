@@ -1,12 +1,12 @@
 # Putting Library PC on a host
 
-This package has everything the **server** needs. The PCs only get the installer (`release/LibraryPC-1.12.0.msi`), which the server offers on its `/install` page.
+This package has everything the **server** needs. The PCs only get the installer (`release/LibraryPC-1.13.0.msi`), which the server offers on its `/install` page.
 
 ```
 library-pc-hosting/
 ├── server/          the web server (Node.js) – dashboard, phone pages, TV screen, PC connections
 ├── deploy/          docker-compose.yml (server + PostgreSQL + automatic HTTPS)
-├── release/         LibraryPC-1.12.0.msi – offered on https://<your-domain>/install
+├── release/         LibraryPC-1.13.0.msi – offered on https://<your-domain>/install
 ├── docs/            SETUP-GUIDE.md (full guide), PRIVACY-NOTICE.md
 └── README.md
 ```
@@ -48,7 +48,7 @@ npm install --omit=dev
 cp .env.example .env    # fill it in as above; DATABASE_URL points to your PostgreSQL
 node src/index.js
 ```
-Put it behind a reverse proxy with HTTPS (Caddy, nginx), and keep it running with systemd or pm2. Set `DOWNLOADS_DIR` to the folder that holds `LibraryPC-1.12.0.msi`.
+Put it behind a reverse proxy with HTTPS (Caddy, nginx), and keep it running with systemd or pm2. Set `DOWNLOADS_DIR` to the folder that holds `LibraryPC-1.13.0.msi`.
 
 ## Updating later
 Replace `server/` with the new version and run `docker compose up -d --build`. Put new installers (`LibraryPC-x.y.z.msi`) in `release/`; the `/install` page always offers the newest.

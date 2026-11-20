@@ -475,3 +475,16 @@ test('switch to admin account: wrong password refused; correct one turns off aut
   assert.deepEqual(autologon, [false, true]);
   assert.equal(agent.adminSwitch, null);
 });
+
+test('uninstall code at the PC: typing it removes Library PC (offline, from the stored hash)', async () => {
+  const { agent, client } = makeAgent({ cfg: { devMode: true } });
+  client.server = { uninstallCode: 'REMOVE-42' };
+  agent.syncUninstallCode();
+  assert.ok(agent.uninstallHash, 'code hashed and kept for offline use');
+  assert.equal(agent.isUninstallCode('nope'), false);
+  assert.equal(agent.isUninstallCode('REMOVE-42'), true);
+  let by = null; agent.on('uninstall', (b) => { by = b; });
+  const r = agent.staffUnlock('REMOVE-42', 30);
+  assert.deepEqual(r, { ok: true, uninstall: true });
+  assert.equal(by, 'uninstall code at the PC'); // devMode: it emits instead of really uninstalling
+});

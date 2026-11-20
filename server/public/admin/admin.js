@@ -419,7 +419,8 @@
       <button class="btn secondary small" data-a="rename">Rename / location</button>
       <button class="btn secondary small" data-a="token">New device token…</button>
       ${p.enrolled ? '<button class="btn danger small" data-a="revoke">Revoke token</button>' : ''}
-      <button class="btn danger small" data-a="delete">Remove PC</button></div>`;
+      <button class="btn danger small" data-a="delete">Remove PC</button>
+      ${isSuper() ? `<button class="btn danger small" data-a="uninstall" ${p.online ? '' : 'disabled title="The PC is offline. Use the uninstall code at the PC instead."'}>Uninstall Library PC…</button>` : ''}</div>`;
     $('#dBody').innerHTML = html;
   }
   const ROLE = { guest: ['Guest', 'free', 'no password'], admin: ['Admin', 'in_use', ''], other: ['Not allowed', 'ending', 'not the guest or admin account'], builtin: ['Built-in', 'offline', 'disabled'] };
@@ -584,6 +585,12 @@
       }
       case 'exam-open': if (await confirmBox(`Open the exam "${p.exam.title}" on PC #${p.number} now? It opens the exam page for the full per-candidate time.`)) act(() => api('POST', `${base}/exam-open`), 'Exam opened'); return;
       case 'apps-scan': return act(async () => { await api('POST', `${base}/apps/scan`); pcAppsC.at = 0; setTimeout(() => { if (openPc === id) loadPcApps(id); }, 2500); }, 'Refreshing the app list…');
+      case 'uninstall': {
+        const r = await ask(`Remove Library PC from ${p.name}?`, [{ type: 'note', label: 'This uninstalls the Library PC software from this computer. The PC stops being locked/managed and returns to a normal Windows sign-in. It cannot be undone from here — you would re-install the MSI to manage it again.' }, { name: 'confirm', label: `Type the PC name (${p.name}) to confirm` }], 'Uninstall');
+        if (r && r.confirm.trim() === p.name) act(() => api('POST', `${base}/uninstall`), 'Removing Library PC from the PC…');
+        else if (r) toast('Name did not match — not uninstalled.', true);
+        return;
+      }
       case 'install': {
         const r = await ask(`Install apps on PC #${p.number}`, [{ type: 'note', label: 'The PC unlocks for staff so you can install software. Install apps for all users (use the PC\'s admin account). When you finish, nothing is wiped — the apps and changes are kept.' }, { name: 'minutes', label: 'Minutes to install', type: 'number', value: 60, min: 5 }], 'Start install mode');
         if (r) act(() => api('POST', `${base}/install`, { minutes: Number(r.minutes) }), 'Install mode started');
@@ -1121,7 +1128,12 @@
       <div class="actions"><button class="btn small">Save</button><button type="button" class="btn danger small" data-remove="${esc(s.email)}">Remove</button></div>
     </form>`).join('');
     $('#staffList').innerHTML = fixed + (rows || '<p class="muted">No other staff yet. Add a Google account above.</p>');
+    try { const u = await api('GET', '/api/admin/uninstall-code'); $('#uninstallCode').value = u.code || ''; } catch { /* keep */ }
   }
+  $('#uninstallForm').onsubmit = (e) => {
+    e.preventDefault();
+    act(async () => { await api('PUT', '/api/admin/uninstall-code', { code: $('#uninstallCode').value }); }, 'Uninstall code saved');
+  };
   $('#staffAdd').onsubmit = (e) => {
     e.preventDefault();
     const f = e.target;

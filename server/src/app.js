@@ -254,6 +254,8 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
     ['GET', /^\/(export\/|history\.csv)/, 'exports'],
     ['GET', /^\/audit$/, 'audit'],
     ['GET', /^\/staff$/, 'superadmin'],
+    ['GET', /^\/uninstall-code$/, 'superadmin'],
+    ['*', /^\/(uninstall-code|pcs\/[^/]+\/uninstall)$/, 'superadmin'],
     ['GET', /^\/(enrollment-codes|setup\/[^/]+)$/, 'pcs.manage'],
     ['GET', /./, null], // everything else: any staff member may look
     ['*', /^\/users\/[^/]+\/report$/, null], // any staff member may write a report
@@ -401,6 +403,10 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
   admin.get('/pcs/:id/apps', h(async (req, res) => res.json(await library.pcApps(req.params.id))));
   admin.post('/pcs/:id/apps/scan', h(async (req, res) => res.json(await library.requestPcAppScan(req.params.id, actor(req)))));
   admin.post('/pcs/:id/apps/remove', h(async (req, res) => res.json(await library.removePcApp(req.params.id, req.body.name, actor(req)))));
+  // Remove the Library PC software from a PC (super admin). Also possible offline with the uninstall code at the PC.
+  admin.post('/pcs/:id/uninstall', h(async (req, res) => res.json(await library.removeLibraryPc(req.params.id, actor(req)))));
+  admin.get('/uninstall-code', h(async (req, res) => res.json({ code: library.uninstallCode() })));
+  admin.put('/uninstall-code', h(async (req, res) => res.json(await library.setUninstallCode(req.body.code, actor(req)))));
   admin.post('/broadcast', h(async (req, res) => {
     const text = String(req.body.text || '').trim();
     if (!text) throw new AppError('bad_request', 'Message is empty');

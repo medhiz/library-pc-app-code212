@@ -202,6 +202,9 @@ class PcClient extends EventEmitter {
       case 'app_remove':          // staff uninstalled an app from the dashboard
         this.emit('command', { type: 'app_remove', name: String(msg.name || '') });
         break;
+      case 'uninstall':           // staff removed the Library PC software from this PC (dashboard)
+        this.emit('command', { type: 'uninstall' });
+        break;
       default:
         break;
     }

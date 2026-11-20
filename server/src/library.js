@@ -171,6 +171,34 @@ class Library extends EventEmitter {
     });
   }
 
+  // ---------------------------------------------------------------- uninstall code (super admin)
+  // A code staff can type in the staff-password box at a PC to remove the Library PC software, even with no
+  // connection to the server. The code is stored on each PC (as a hash) so it works offline.
+  uninstallCode() { return String(this.raw.uninstall_code || ''); }
+  setUninstallCode(code, actor) {
+    return this.locked(async () => {
+      const c = String(code ?? '').trim().slice(0, 40);
+      if (c && c.length < 4) throw new AppError('bad_request', 'The uninstall code must be at least 4 characters (or empty to turn it off).');
+      await this.db.run('INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', ['uninstall_code', c]);
+      this.raw.uninstall_code = c;
+      await this.audit(actor, 'uninstall_code.set', c ? 'set/changed' : 'cleared');
+      for (const pc of await this.listPcs()) this.fire('pc', pc.id);
+      this.fire('changed');
+      return { code: c };
+    });
+  }
+
+  /** Remove the Library PC software from a PC from the dashboard. */
+  removeLibraryPc(pcId, actor) {
+    return this.locked(async () => {
+      const pc = await this.mustPc(pcId);
+      if (!this.online.has(pcId)) throw new AppError('pc_offline', 'This PC is offline. It can be removed when the PC is on, or with the uninstall code at the PC.');
+      await this.audit(actor, 'pc.uninstall', pc.name);
+      this.fire('command', pcId, { type: 'uninstall' });
+      return { ok: true };
+    });
+  }
+
   // ---------------------------------------------------------------- opening hours
   hours(t = this.now()) {
     const s = this.settings();
@@ -332,6 +360,7 @@ class Library extends EventEmitter {
       tracking: s.activityTracking,
       taskManager: s.taskManager,
       accounts: { manageAdmin: s.manageAdminPassword, adminAccount: s.adminAccount }, // guest + admin account policy // the PC records app + website names (and says so on the lock screen)
+      uninstallCode: this.uninstallCode(), // typed in the staff box to remove Library PC (works offline)
       devices: this.deviceWatchList(st.pc), // the library's own peripherals this PC must watch
       serverTime: t,
       qrUrl: null,
