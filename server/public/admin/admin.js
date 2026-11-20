@@ -1117,8 +1117,37 @@
     const layout = examLayout || window.FloorMap.autoLayout(pcs);
     box.innerHTML = window.FloorMap.render(layout, { pcs, assetUrl: (a) => `/api/map/asset/${a}`, tooltips: true, selectedPcs: examPcSel });
   }
+  // One candidate row: name, email, and (per-candidate only) their own link.
+  function addExamCandRow(c = {}) {
+    const row = document.createElement('div');
+    row.className = 'examcand-row';
+    row.innerHTML = `<input class="c-name" placeholder="Name" maxlength="80" value="${esc(c.name || '')}">
+      <input class="c-email" type="email" placeholder="Email (optional)" value="${esc(c.email || '')}">
+      <input class="c-url" type="url" placeholder="Their link (optional)" value="${esc(c.url || '')}">
+      <button type="button" class="icon c-del" title="Remove" aria-label="Remove candidate">✕</button>`;
+    $('#examCandRows').appendChild(row);
+  }
+  function examCandidates() {
+    return [...document.querySelectorAll('#examCandRows .examcand-row')].map((r) => ({
+      name: r.querySelector('.c-name').value.trim(),
+      email: r.querySelector('.c-email').value.trim(),
+      url: r.querySelector('.c-url').value.trim(),
+    })).filter((c) => c.name || c.email || c.url);
+  }
+  function resetExamCands() { $('#examCandRows').innerHTML = ''; addExamCandRow(); }
+
   function bindExamForm() {
     const f = $('#examForm'); if (!f || f._bound) return; f._bound = true;
+    resetExamCands();
+    $('#examCandAdd').addEventListener('click', () => addExamCandRow());
+    $('#examCandRows').addEventListener('click', (e) => {
+      if (!e.target.closest('.c-del')) return;
+      e.target.closest('.examcand-row').remove();
+      if (!$('#examCandRows').children.length) addExamCandRow();
+    });
+    // Per-candidate on -> show the link column; off -> hide it.
+    const syncPerc = () => { $('#examCandsEdit').classList.toggle('perc', f.elements.perCandidate.checked); };
+    f.elements.perCandidate.addEventListener('change', syncPerc); syncPerc();
     f.elements.lockdown.addEventListener('change', () => { $('#allowedRow').hidden = f.elements.lockdown.value !== 'sites'; });
     $('#examPcSearch').addEventListener('input', renderExamPcList);
     $('#examPcView').addEventListener('click', (e) => {
@@ -1155,12 +1184,12 @@
         startsAt: start, windowEndsAt: until, durationMinutes: Number(f.elements.duration.value),
         perCandidate: f.elements.perCandidate.checked,
         allowed: f.elements.lockdown.value === 'sites' ? f.elements.allowed.value.split('\n').map((x) => x.trim()).filter(Boolean) : [],
-        candidates: f.elements.candidates.value.split('\n').map((x) => x.trim()).filter(Boolean),
+        candidates: examCandidates(),
         pcIds: [...examPcSel],
       };
       act(async () => {
         const ex = await api('POST', '/api/admin/exams', body);
-        f.reset(); examPcSel.clear(); $('#allowedRow').hidden = true; if (examPcViewMode === 'map') renderExamMap(); else renderExamPcList();
+        f.reset(); examPcSel.clear(); $('#allowedRow').hidden = true; resetExamCands(); $('#examCandsEdit').classList.remove('perc'); if (examPcViewMode === 'map') renderExamMap(); else renderExamPcList();
         await loadExams();
         const note = ex.perCandidate
           ? `Each candidate has their own 6-digit code (shown in the list below). They type it at any of the ${ex.pcIds.length} reserved PC(s) to open "${ex.title}" for ${ex.durationMinutes} min.`

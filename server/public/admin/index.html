@@ -389,7 +389,11 @@
             </select>
           </label>
           <label id="allowedRow" hidden>Allowed websites (one per line, e.g. dictionary.example.org)<textarea name="allowed" rows="3" placeholder="dictionary.example.org&#10;calculator.example.org"></textarea></label>
-          <label>Candidates (one per line: name, email, and — for per-candidate — their own link)<textarea name="candidates" rows="3" placeholder="Sara Ait, sara@example.com, https://exam.example.org/sara&#10;Omar Benali &lt;omar@example.com&gt;"></textarea></label>
+          <div class="examcands-edit" id="examCandsEdit">
+            <div class="examcand-label">Candidates <span class="muted small">(optional)</span></div>
+            <div class="examcand-rows" id="examCandRows"></div>
+            <button type="button" class="btn secondary small" id="examCandAdd">+ Add candidate</button>
+          </div>
           <div>
             <div class="exampc-head"><strong>Reserve these PCs</strong> <span class="muted small" id="examPcCount">0 selected</span>
               <span class="viewtoggle" id="examPcView"><button type="button" data-v="list" class="on">List</button><button type="button" data-v="map">Map</button></span>

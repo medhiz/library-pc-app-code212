@@ -460,3 +460,16 @@ label.exampc > span:nth-child(2) { font-weight: 600; margin-right: auto; }
 .examcand { color: var(--muted); background: var(--surface-2); padding: 2px 8px; border-radius: 6px; }
 .examcand.used { opacity: .6; }
 .examcandcode { font-family: var(--mono, ui-monospace, monospace); color: var(--exam); letter-spacing: 1px; }
+
+/* exam candidate editor (name / email / link rows) */
+.examcand-label { font-weight: 600; font-size: 13px; margin-bottom: 4px; }
+.examcand-rows { display: grid; gap: 6px; }
+.examcand-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: center; }
+.examcands-edit.perc .examcand-row { grid-template-columns: 1fr 1fr 1.2fr auto; }
+.examcand-row .c-url { display: none; }
+.examcands-edit.perc .examcand-row .c-url { display: block; }
+.examcand-row input { margin: 0; }
+.examcand-row .c-del { color: var(--muted); border: 0; background: none; cursor: pointer; font-size: 15px; }
+.examcand-row .c-del:hover { color: var(--danger); }
+#examCandAdd { margin-top: 8px; }
+@media (max-width: 640px) { .examcand-row, .examcands-edit.perc .examcand-row { grid-template-columns: 1fr auto; } .examcand-row .c-email, .examcands-edit.perc .examcand-row .c-url { grid-column: 1 / -1; } }
