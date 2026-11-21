@@ -1166,12 +1166,15 @@ test('public install page: newest installer offered with checksum, safe download
     assert.equal((await fetch(`${base}/downloads/${bad}`)).status, 404, bad);
   }
 
-  // Turned off in Settings: page, info and downloads are gone.
+  // Turned off in Settings: the page and info are gone. Downloads still work for automatic updates…
   await admin('PUT', '/api/admin/settings', { installPage: false });
   assert.equal((await fetch(`${base}/install`)).status, 404);
   assert.equal((await fetch(`${base}/api/public/installer`)).status, 404);
+  assert.equal((await fetch(`${base}${info.url}`)).status, 200, 'downloads stay available for auto-update');
+  // …unless automatic updates are also off: then the installer is not downloadable at all.
+  await admin('PUT', '/api/admin/settings', { autoUpdate: false });
   assert.equal((await fetch(`${base}${info.url}`)).status, 404);
-  await admin('PUT', '/api/admin/settings', { installPage: true });
+  await admin('PUT', '/api/admin/settings', { installPage: true, autoUpdate: true });
   // No installer copied yet: the page says so instead of failing.
   srv.library.downloadsDir = path.join(dir, 'empty');
   assert.equal((await (await fetch(`${base}/api/public/installer`)).json()).available, false);
@@ -1665,4 +1668,19 @@ test('uninstall code + remote uninstall: super admin only, and the code reaches 
   await sup('PUT', '/api/admin/uninstall-code', { code: '' });
   await until(() => pc.server.uninstallCode === '');
   await sup('DELETE', '/api/admin/staff/uninsthelper@library.org');
+});
+
+test('auto-update: the newest installer is offered to PCs (and withheld when auto-update is off)', async () => {
+  const admin = await login('admin@library.org');
+  const pc = pcs.find((p) => p.view().state === 'free' && srv.library.online.has(p.cfg.pcId));
+  srv.library.latestInstaller = { version: '9.9.9', url: 'https://pc.example.org/downloads/LibraryPC-9.9.9.msi', sha256: 'deadbeef' };
+  await admin('PUT', '/api/admin/settings', { autoUpdate: true });
+  await until(() => pc.server && pc.server.update && pc.server.update.version === '9.9.9');
+  assert.equal(pc.server.update.url, 'https://pc.example.org/downloads/LibraryPC-9.9.9.msi');
+  assert.equal((await admin('GET', '/api/admin/snapshot')).body.latestVersion, '9.9.9');
+
+  await admin('PUT', '/api/admin/settings', { autoUpdate: false });
+  await until(() => pc.server && pc.server.update === null);
+  await admin('PUT', '/api/admin/settings', { autoUpdate: true });
+  srv.library.latestInstaller = null;
 });

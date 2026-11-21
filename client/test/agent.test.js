@@ -488,3 +488,17 @@ test('uninstall code at the PC: typing it removes Library PC (offline, from the 
   assert.deepEqual(r, { ok: true, uninstall: true });
   assert.equal(by, 'uninstall code at the PC'); // devMode: it emits instead of really uninstalling
 });
+
+const { cmpVersion, parseVersion } = require('../src/updater');
+test('auto-update: version compare/parse, and the update is skipped in dev mode (no real msiexec)', () => {
+  assert.equal(cmpVersion('1.14.0', '1.13.9'), 1);
+  assert.equal(cmpVersion('1.2.0', '1.2.0'), 0);
+  assert.equal(cmpVersion('1.9.0', '1.10.0'), -1);
+  assert.equal(parseVersion('1.14.0 (service)'), '1.14.0');
+  const { agent, client } = makeAgent({ cfg: { devMode: true } });
+  client.version = '1.13.0 (service)';
+  client.server = { update: { version: '1.14.0', url: 'https://x/LibraryPC-1.14.0.msi', sha256: 'abc' } };
+  agent.maybeUpdate(); // devMode: returns before touching msiexec
+  assert.equal(agent._updating, undefined);
+  assert.equal(agent.myVersion(), '1.13.0');
+});

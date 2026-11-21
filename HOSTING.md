@@ -1,12 +1,12 @@
 # Putting Library PC on a host
 
-This package has everything the **server** needs. The PCs only get the installer (`release/LibraryPC-1.14.0.msi`), which the server offers on its `/install` page.
+This package has everything the **server** needs. The PCs only get the installer (`release/LibraryPC-1.15.0.msi`), which the server offers on its `/install` page.
 
 ```
 library-pc-hosting/
 ├── server/          the web server (Node.js) – dashboard, phone pages, TV screen, PC connections
 ├── deploy/          docker-compose.yml (server + PostgreSQL + automatic HTTPS)
-├── release/         LibraryPC-1.14.0.msi – offered on https://<your-domain>/install
+├── release/         LibraryPC-1.15.0.msi – offered on https://<your-domain>/install
 ├── docs/            SETUP-GUIDE.md (full guide), PRIVACY-NOTICE.md
 └── README.md
 ```
@@ -48,10 +48,10 @@ npm install --omit=dev
 cp .env.example .env    # fill it in as above; DATABASE_URL points to your PostgreSQL
 node src/index.js
 ```
-Put it behind a reverse proxy with HTTPS (Caddy, nginx), and keep it running with systemd or pm2. Set `DOWNLOADS_DIR` to the folder that holds `LibraryPC-1.14.0.msi`.
+Put it behind a reverse proxy with HTTPS (Caddy, nginx), and keep it running with systemd or pm2. Set `DOWNLOADS_DIR` to the folder that holds `LibraryPC-1.15.0.msi`.
 
 ## Updating later
-Replace `server/` with the new version and run `docker compose up -d --build`. Put new installers (`LibraryPC-x.y.z.msi`) in `release/`; the `/install` page always offers the newest.
+Replace `server/` with the new version and run `docker compose up -d --build`. Put new installers (`LibraryPC-x.y.z.msi`) in `release/`; the `/install` page always offers the newest. With **automatic updates** on (Settings → App updates, the default), every PC then installs that newer version by itself while it is free.
 
 ## Backups
 Back up the PostgreSQL database daily (SETUP-GUIDE.md, "Backups"). The `.env` file holds your secrets: keep a copy somewhere safe, never in a public place.

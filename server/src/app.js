@@ -84,6 +84,15 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
   const { latestInstaller, NAME_RE } = require('./installer');
   const downloadsDir = () => library.downloadsDir || config.downloadsDir;
   const installOn = (req, res, next) => (library.settings().installPage ? next() : res.status(404).send('Not found'));
+  // Keep the newest installer info on the library so PCs can update themselves (sent in their state).
+  async function refreshLatestInstaller() {
+    try {
+      const i = await latestInstaller(downloadsDir());
+      library.latestInstaller = i ? { version: i.version, url: new URL(`/downloads/${i.name}`, config.publicUrl || 'http://localhost').toString(), sha256: i.sha256 } : null;
+    } catch { /* keep the last value */ }
+  }
+  refreshLatestInstaller();
+  setInterval(refreshLatestInstaller, 5 * 60_000).unref?.();
   app.get('/install', installOn, (req, res) => res.sendFile(path.join(pub, 'install.html')));
   app.get('/api/public/installer', installOn, h(async (req, res) => {
     const i = await latestInstaller(downloadsDir());
@@ -92,7 +101,9 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
       ...(i ? { file: i.name, version: i.version, size: i.size, updatedAt: i.updatedAt, sha256: i.sha256, url: `/downloads/${i.name}` } : {}),
     });
   }));
-  app.get('/downloads/:file', installOn, h(async (req, res) => {
+  // The installer download is available for the public install page and for PCs' automatic updates.
+  const downloadOn = (req, res, next) => (library.settings().installPage || library.settings().autoUpdate ? next() : res.status(404).send('Not found'));
+  app.get('/downloads/:file', downloadOn, h(async (req, res) => {
     const name = String(req.params.file);
     if (!NAME_RE.test(name)) return res.status(404).send('Not found');
     const file = path.join(downloadsDir(), name);

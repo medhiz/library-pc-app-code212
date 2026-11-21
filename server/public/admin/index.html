@@ -298,6 +298,8 @@
         <label class="check"><input type="checkbox" name="activityTracking"> Record the names of the apps used and websites visited during each session (names only – no full addresses, page titles or typing)</label>
         <label>Keep app and website names for (days)<input type="number" name="activityDays" min="1" max="365"></label>
         <p class="muted small">When this is on, the lock screen and the privacy notice tell patrons. Only admins can see it (PC or patron history → a session's "Apps &amp; sites"), and every look is written to the Activity log. Check your data-protection rules before turning it on.</p>
+        <h2>App updates</h2>
+        <label class="check"><input type="checkbox" name="autoUpdate"> Update the PC app automatically: when you put a newer installer in the <code>release</code> folder, each PC downloads and installs it by itself while it is free (nobody using it). The newest version is <span id="latestVer" class="muted">—</span>.</label>
         <h2>Install page</h2>
         <label class="check"><input type="checkbox" name="installPage"> Public page <a href="/install" target="_blank">/install</a> where staff download the PC app (it only works on PCs that staff approve or that have an enrollment code)</label>
         <h2>Lock screen</h2>

@@ -37,6 +37,7 @@ const DEFAULT_SETTINGS = {
   min_session_minutes: '10',    // refuse a booking if less than this is left before closing
   history_days: '365',          // delete session history, logs and inactive accounts older than this; 0 = keep
   lock_message: 'Scan the QR code with your phone to get a computer.',
+  auto_update: '1',             // PCs update the app themselves to the newest installer when they are free
 };
 
 const SETTING_KEYS = {
@@ -48,7 +49,7 @@ const SETTING_KEYS = {
   remoteView: 'remote_view', installPage: 'install_page',
   activityTracking: 'activity_tracking', activityDays: 'activity_days',
   manageAdminPassword: 'manage_admin_password', adminAccount: 'admin_account',
-  taskManager: 'task_manager',
+  taskManager: 'task_manager', autoUpdate: 'auto_update',
 };
 // Live screen view / remote control from the dashboard:
 //   ask    – during a patron's session the patron must allow it on the PC (default)
@@ -56,7 +57,7 @@ const SETTING_KEYS = {
 //   silent – no question and no bar: the person at the PC is not told (disclose this in your posted policy)
 //   off    – disabled
 const REMOTE_VIEW = ['ask', 'notify', 'silent', 'off'];
-const BOOLEAN_SETTINGS = new Set(['walkupEnabled', 'extensionEnabled', 'queueEnabled', 'installPage', 'activityTracking', 'manageAdminPassword', 'taskManager']);
+const BOOLEAN_SETTINGS = new Set(['walkupEnabled', 'extensionEnabled', 'queueEnabled', 'installPage', 'activityTracking', 'manageAdminPassword', 'taskManager', 'autoUpdate']);
 
 class AppError extends Error {
   constructor(code, message, extra = {}) {
@@ -140,6 +141,7 @@ class Library extends EventEmitter {
       activityDays: clampInt(s.activity_days, 1, 365, 30),
       manageAdminPassword: s.manage_admin_password === '1', // the service sets + rotates the PCs' admin password (shown to admins)
       taskManager: s.task_manager !== '0',                 // patrons may open Task Manager (Library PC itself can't be ended)
+      autoUpdate: s.auto_update !== '0',                   // PCs update the app themselves when free
       adminAccount: String(s.admin_account || '').trim().slice(0, 20),  // '' = the PC's only enabled admin account // public /install page with the PC installer (on unless turned off)
     };
   }
@@ -361,6 +363,7 @@ class Library extends EventEmitter {
       taskManager: s.taskManager,
       accounts: { manageAdmin: s.manageAdminPassword, adminAccount: s.adminAccount }, // guest + admin account policy // the PC records app + website names (and says so on the lock screen)
       uninstallCode: this.uninstallCode(), // typed in the staff box to remove Library PC (works offline)
+      update: (s.autoUpdate && this.latestInstaller) ? this.latestInstaller : null, // { version, url, sha256 } – the PC updates itself when free
       devices: this.deviceWatchList(st.pc), // the library's own peripherals this PC must watch
       serverTime: t,
       qrUrl: null,
@@ -1346,6 +1349,7 @@ class Library extends EventEmitter {
       queue: await this.queueList(), hours: { ...h, message: h.open ? '' : this.closedMessage(h) },
       layout: layout ? { id: layout.id, updatedAt: layout.updated_at } : null, pendingDevices,
       accountEvents: await this.recentAccountEvents(),
+      latestVersion: this.latestInstaller ? this.latestInstaller.version : null,
     };
   }
 

@@ -40,6 +40,7 @@ class Agent extends EventEmitter {
     this.limiter = new AttemptLimiter({ now });
     this.maintFile = cfg.stateDir ? path.join(cfg.stateDir, 'maintenance.json') : null;
     this.uninstallFile = cfg.stateDir ? path.join(cfg.stateDir, 'uninstall.json') : null; // hash of the uninstall code (works offline)
+    this.updateDir = cfg.stateDir ? path.join(cfg.stateDir, 'update') : null; // downloaded installer for self-update
     this.uninstallHash = (() => { try { return this.uninstallFile ? (fs.readFileSync(this.uninstallFile, 'utf8').trim() || null) : null; } catch { return null; } })();
     this.restoreMaintenance();
   }
@@ -60,6 +61,7 @@ class Agent extends EventEmitter {
     this.timers = [setInterval(() => this.tick(), 1000)];
     // Peripherals: checked the moment Windows reports a device change, and every 15 s in case an event is missed.
     this.timers.push(setInterval(() => this.checkDevices().catch(() => {}), this.deviceCheckMs || 15_000));
+    this.timers.push(setInterval(() => this.maybeUpdate(), this.updateCheckMs || 2 * MIN));
     if (!this.listDevicesFn) this.stopDeviceWatch = require('../devices').watchDevices(this.helperExe(), () => this.onDeviceChange(), this.log);
     c.on('update', () => { // new watch list from the server (registration) -> check soon
       const w = JSON.stringify((c.server && c.server.devices) || null);
@@ -517,6 +519,26 @@ class Agent extends EventEmitter {
     if (!this.adminSwitch) return;
     this.adminSwitch = null;
     if (this.boot && this.boot.setAutoLogon) await this.boot.setAutoLogon(true).catch(() => {});
+  }
+
+  /** The app's own version ("1.14.0"), or null. */
+  myVersion() { return require('../updater').parseVersion((this.client && this.client.version) || ''); }
+
+  /** When the PC is free and the server offers a newer installer, download and install it (silent upgrade). */
+  maybeUpdate() {
+    if (!this.serviceMode || this.cfg.devMode || process.platform !== 'win32' || !this.updateDir) return;
+    const u = this.client.server && this.client.server.update;
+    if (!u || !u.version || !u.url) return;
+    const mine = this.myVersion();
+    const { cmpVersion, runUpdate } = require('../updater');
+    if (!mine || cmpVersion(u.version, mine) <= 0) return; // nothing newer
+    if (this.client.session || this.maintenance || (this.client.server && this.client.server.exam) || this.phase !== 'ready') return; // only when free
+    if (this._updating) return;
+    if (this._updateFailVer === u.version && this._updateFailAt && this.now() - this._updateFailAt < 30 * MIN) return; // back off after a failure
+    this._updating = true;
+    this.log.info(`[update] ${mine} -> ${u.version}`);
+    runUpdate(u, { dir: this.updateDir, ca: this.cfg.ca, log: this.log })
+      .catch((e) => { this._updating = false; this._updateFailAt = this.now(); this._updateFailVer = u.version; this.log.warn('[update] failed', e.message); });
   }
 
   /** Keep a local hash of the super admin's uninstall code, so typing it at the PC works even offline. */

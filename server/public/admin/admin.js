@@ -446,6 +446,8 @@
     return list + pw + '<p class="muted small" style="margin:10px 0 4px"><b>Account changes</b></p>' + ev;
   }
   const appLabel = (name) => { let s = name.includes('.') ? name.split('.').slice(1).join('.') : name; s = s.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[._]/g, ' ').trim(); return s || name; };
+  // "1.13.0 (service)" older than "1.14.0"?
+  const verOld = (v, latest) => { const p = (x) => String(x).match(/\d+/g)?.map(Number) || []; const a = p(v); const b = p(latest); for (let i = 0; i < 3; i++) { const d = (a[i] || 0) - (b[i] || 0); if (d) return d < 0; } return false; };
   function pcAppsHtml(pcId) {
     if (pcAppsC.id !== pcId || Date.now() - pcAppsC.at > 30_000) loadPcApps(pcId);
     if (pcAppsC.id !== pcId || !pcAppsC.data) return '<p class="muted small">Loading…</p>';
@@ -888,6 +890,7 @@
       if (el.type === 'checkbox') el.checked = !!v; else el.value = Array.isArray(v) ? v.join(', ') : v;
     }
     toggleSilentWarn();
+    if ($('#latestVer')) $('#latestVer').textContent = (snap && snap.latestVersion) || '—';
   }
   const toggleSilentWarn = () => { const el = $('#silentWarn'); if (el) el.hidden = $('#settingsForm').elements.remoteView.value !== 'silent'; };
   $('#settingsForm').elements.remoteView.addEventListener('change', toggleSilentWarn);
@@ -907,7 +910,7 @@
       <td><button class="linkbtn" data-edit="name">${esc(p.name)}</button></td><td><button class="linkbtn" data-edit="location">${esc(p.location || '+ zone')}</button></td>
       <td><span class="tag ${visualState(p)}">${STATE_LABEL[p.state]}</span></td>
       <td>${p.enrolled ? `<span class="tag free">issued ${dt(p.tokenCreatedAt)}</span>` : '<span class="tag disabled">not enrolled</span>'}</td>
-      <td class="muted">${esc(p.hostname || '–')}</td><td>${esc(p.version || '–')}</td><td>${p.online ? 'now' : dt(p.lastSeen)}</td>
+      <td class="muted">${esc(p.hostname || '–')}</td><td>${esc(p.version || '–')}${snap.latestVersion && p.version && verOld(p.version, snap.latestVersion) ? ' <span class="tag reserved" title="A newer version is available; it updates itself when free">old</span>' : ''}</td><td>${p.online ? 'now' : dt(p.lastSeen)}</td>
       <td>${p.disabled ? '<button class="btn secondary small" data-row-a="enable">Enable</button>' : '<button class="btn secondary small" data-row-a="disable">Disable</button>'}
         <button class="btn danger small" data-row-a="delete">Remove</button></td></tr>`).join('')
       || '<tr><td colspan="9" class="muted">No PCs yet.</td></tr>';

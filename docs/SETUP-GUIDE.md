@@ -381,3 +381,7 @@ The dashboard warns as soon as one of the **library's own** devices is unplugged
 - **Replacing one PC:** give it the same computer name, then *Allow re-enrollment* for that number.
 - **Removing the client from a PC:** uninstall "Library PC" as an administrator. Then delete `C:\ProgramData\LibraryPC`, the Patron account and the automatic sign-in values if you no longer need them.
 - **Privacy requests:** dashboard → Patrons → the patron → **Delete data**. Patrons can also do it themselves on the booking page.
+
+
+## Automatic app updates
+Settings → App updates → keep "Update the PC app automatically" on. Put a newer LibraryPC-x.y.z.msi in the server's release folder and each PC installs it by itself while free.
