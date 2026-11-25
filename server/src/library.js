@@ -1013,6 +1013,18 @@ class Library extends EventEmitter {
   }
 
   /** Restart a PC (Windows reboot). Any session or maintenance ends first. */
+  // An admin / super admin scanned this PC's QR and chose the admin account: tell the PC to sign the guest out
+  // and turn auto-sign-in off, so the person can sign in to the Windows admin account. The guest returns when
+  // they sign out. Authorised by the admin's own Google account (no staff password needed).
+  async goToAdminAccount(pcId, actor) {
+    const pc = await this.mustPc(pcId);
+    if (!this.online.has(pcId)) throw new AppError('pc_offline', 'This PC is offline.');
+    if (await this.openSessionForPc(pcId)) throw new AppError('pc_in_use', 'A patron is using this PC. End the session from the dashboard first.');
+    await this.audit(actor, 'pc.admin_account', pcId);
+    this.fire('command', pcId, { type: 'admin_account', by: actor });
+    return { result: 'admin_account', pcNumber: pc.number, pcName: pc.name };
+  }
+
   restartPc(pcId, actor) {
     return this.locked(async () => {
       const pc = await this.mustPc(pcId);

@@ -238,6 +238,10 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
         const r = await library.startMaintenance(pcId, { minutes: Number(req.body.minutes) || 30, by: `admin QR (${req.user.email})` }, req.user.email);
         return res.json({ result: 'maintenance_started', pcNumber: pc.number, pcName: pc.name, until: r.until, ...await library.userStatusView(req.user.id) });
       }
+      if (req.body.mode === 'admin') {
+        const r = await library.goToAdminAccount(pcId, req.user.email);
+        return res.json({ ...r, ...await library.userStatusView(req.user.id) });
+      }
       return res.json({ result: 'admin_choice', pcId, pcNumber: pc.number, pcName: pc.name, t: req.body.t, ...await library.userStatusView(req.user.id) });
     }
     const r = await library.scanPc(req.user.id, pcId, req.body.t);

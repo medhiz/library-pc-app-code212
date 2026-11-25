@@ -1768,3 +1768,21 @@ test('show: a staff member without the "shows" permission is refused', async () 
   assert.ok([401, 403].includes(r.status), `expected refusal, got ${r.status}`);
   await a('POST', '/api/admin/show/stop', {});
 });
+
+test('admin QR: an admin scanning a PC can switch it to the Windows admin account', async () => {
+  const admin = await login('admin@library.org');
+  const pc = onlinePcs().find((p) => p.view().state === 'free' && p.server && p.server.qrUrl);
+  assert.ok(pc, 'need a free online PC');
+  const t = new URL(pc.server.qrUrl).searchParams.get('t');
+  const cmds = [];
+  pc.on('command', (c) => cmds.push(c));
+  // A non-patron (admin) scanning the lock-screen QR is offered the choice; "admin" tells the PC to switch.
+  const r = await admin('POST', '/api/scan', { pcId: pc.cfg.pcId, t, mode: 'admin' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.result, 'admin_account');
+  await until(() => cmds.some((c) => c.type === 'admin_account'));
+  // A regular patron does not get this choice (they just use the PC).
+  const patron = await login('nonadmin-scan@gmail.com');
+  const pr = await patron('POST', '/api/scan', { pcId: pc.cfg.pcId, t, mode: 'admin' });
+  assert.notEqual(pr.body.result, 'admin_account');
+});

@@ -502,3 +502,15 @@ test('auto-update: version compare/parse, and the update is skipped in dev mode 
   assert.equal(agent._updating, undefined);
   assert.equal(agent.myVersion(), '1.13.0');
 });
+
+test('admin QR -> admin account: the guest is signed out and auto-sign-in is turned off', { skip: process.platform !== 'win32' }, async () => {
+  const { agent, win } = makeAgent();
+  const autologon = [];
+  agent.boot = { setAutoLogon: async (on) => { autologon.push(on); return true; } };
+  // The server forwards the admin's choice as a command (no staff password: the Google admin account authorised it).
+  agent.runCommand({ type: 'admin_account', by: 'admin@code212.ma' });
+  await until(() => win.logoffs.length === 1);
+  assert.deepEqual(win.logoffs, [1]);
+  assert.deepEqual(autologon, [false], 'auto-sign-in is turned off so staff can sign in to the admin account');
+  assert.ok(agent.adminSwitch, 'the agent is waiting for the admin sign-in');
+});

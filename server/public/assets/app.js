@@ -120,14 +120,20 @@
     if (adminChoice) {
       html += `
         <div class="center"><span class="pill warn">Staff</span><div class="label" style="margin-top:10px">You scanned</div><div class="pc-number">${esc(adminChoice.pcName || `#${adminChoice.pcNumber}`)}</div></div>
-        <p class="muted center">Maintenance mode unlocks this PC for staff. It is not given to patrons until you end it (on the PC's orange bar or in the dashboard). When it ends, the PC logs off and is wiped.</p>
-        <label class="small muted">Duration
+        <p class="muted center">This computer stays on the guest account. As staff you can switch it to its admin account instead.</p>
+        <button class="btn" id="goAdmin">Go to the admin account</button>
+        <p class="muted center" style="margin:16px 0 6px">Or:</p>
+        <label class="small muted">Maintenance duration
           <select id="maintMin" style="display:block;width:100%;margin:4px 0 12px;padding:10px;border-radius:10px;font:inherit">
             <option value="15">15 minutes</option><option value="30" selected>30 minutes</option><option value="60">1 hour</option><option value="120">2 hours</option>
           </select></label>
-        <button class="btn" id="maint">Start maintenance mode</button>
-        <button class="btn secondary" id="asPatron">Use it as a patron instead</button>`;
+        <button class="btn secondary" id="maint">Start maintenance mode</button>
+        <button class="btn secondary" id="asPatron">Use it as a guest instead</button>`;
       view.innerHTML = html;
+      bind('goAdmin', () => act(async () => {
+        const c = adminChoice; adminChoice = null;
+        return api('POST', '/api/scan', { pcId: c.pcId, t: c.t, mode: 'admin' });
+      }, (r2) => (r2.result === 'admin_account' ? `${r2.pcName || `PC #${r2.pcNumber}`}: the guest is being signed out. Sign in to the admin account on the computer. The guest comes back when you sign out.` : null)));
       bind('maint', () => act(async () => {
         const r2 = await api('POST', '/api/scan', { pcId: adminChoice.pcId, t: adminChoice.t, mode: 'maintenance', minutes: Number(document.getElementById('maintMin').value) });
         adminChoice = null;

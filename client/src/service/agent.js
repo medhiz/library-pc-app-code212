@@ -373,6 +373,11 @@ class Agent extends EventEmitter {
       case 'uninstall':
         this.uninstallSelf('dashboard');
         return;
+      case 'admin_account':
+        this.doAdminSwitch(`admin QR${cmd.by ? ` (${cmd.by})` : ''}`).then((r) => {
+          if (!r.ok) this.log.warn('[admin-switch] admin QR refused:', r.error);
+        }).catch((e) => this.log.warn('[admin-switch] admin QR', e.message));
+        return;
       case 'admin_password_rotate':
         if (this.accountWatcher) this.accountWatcher.rotateNow();
         return;
@@ -505,12 +510,21 @@ class Agent extends EventEmitter {
     if (!this.cfg.staffPasswordHash) return { ok: false, error: 'No staff password is set on this PC (staffPasswordHash in config.json).' };
     if (!verifyPassword(password, this.cfg.staffPasswordHash)) { this.limiter.fail(); this.log.warn('[admin-switch] wrong staff password'); return { ok: false, error: 'Wrong password.' }; }
     this.limiter.success();
+    return this.doAdminSwitch('staff password');
+  }
+
+  /**
+   * Sign the guest out and turn auto-sign-in off so staff can sign in to the Windows admin account; the guest
+   * comes back when they sign out. Shared by the lock-screen staff dialog (staff password) and the admin QR
+   * scan (authorised by the admin's own Google account – `by` names which).
+   */
+  async doAdminSwitch(by) {
     if (!this.serviceMode || this.cfg.devMode || process.platform !== 'win32' || !this.boot || !this.boot.setAutoLogon) return { ok: false, error: 'Switching to the admin account only works on an installed PC.' };
     if (this.client.session) return { ok: false, error: 'A patron session is running. End it from the dashboard first.' };
     const s = await this.win.consoleSession().catch(() => null);
     this.adminSwitch = { phase: 'waiting', deadline: this.now() + 10 * MIN };
     await this.boot.setAutoLogon(false);
-    this.log.info('[admin-switch] staff requested the admin account: auto-sign-in off, logging the guest off');
+    this.log.info(`[admin-switch] admin account requested (${by}): auto-sign-in off, logging the guest off`);
     if (s && s.id >= 0) await this.win.logoff(s.id).catch((e) => this.log.warn('[admin-switch] logoff', e.message));
     return { ok: true };
   }

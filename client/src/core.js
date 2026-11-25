@@ -191,6 +191,9 @@ class PcClient extends EventEmitter {
       case 'wake':                // help switch on a neighbour PC: broadcast its Wake-on-LAN packet here
         this.emit('command', { type: 'wake', mac: String(msg.mac || ''), broadcast: msg.broadcast ? String(msg.broadcast) : null });
         break;
+      case 'admin_account':         // an admin scanned this PC's QR and chose the Windows admin account
+        this.emit('command', { type: 'admin_account', by: msg.by ? String(msg.by) : '' });
+        break;
       case 'admin_password_rotate': // staff pressed "New password" for the admin account
       case 'admin_password_ack':    // the server stored the new admin password
         this.emit('command', { type: msg.type, account: msg.account ? String(msg.account) : null });
