@@ -182,3 +182,19 @@ test('setup QR: the waiting PC keeps its QR and code, and is signed in to the (l
   assert.equal(r.setup, null);
   assert.equal(JSON.parse(fs.readFileSync(path.join(dataDir, 'config.json'), 'utf8')).pcName, 'A03-L');
 });
+
+test('uninstall lock: the Windows uninstall button is disabled only once the PC is linked', async () => {
+  const w = fakeWindows();
+  const boot = createBootstrap({ run: w.run, log: quiet, dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'lpc-boot-')) });
+  // Linked: NoRemove / NoModify are set to 1 on the product's uninstall key.
+  await boot.setUninstallLock(true);
+  const onCall = w.calls.find(([f, a]) => f === 'powershell.exe' && /NoRemove/.test(a.join(' ')));
+  assert.ok(onCall, 'runs a powershell command touching NoRemove');
+  assert.match(onCall[1].join(' '), /NoRemove .*-Value 1/);
+  assert.match(onCall[1].join(' '), /NoModify .*-Value 1/);
+  assert.match(onCall[1].join(' '), /DisplayName -eq 'Library PC'/);
+  // Not linked: the button is left enabled (values set to 0).
+  await boot.setUninstallLock(false);
+  const offCall = w.calls.reverse().find(([f, a]) => f === 'powershell.exe' && /NoRemove/.test(a.join(' ')));
+  assert.match(offCall[1].join(' '), /NoRemove .*-Value 0/);
+});

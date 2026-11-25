@@ -294,7 +294,28 @@ function createBootstrap({ run = defaultRun, post = postJson, log = console, dat
     return r.ok;
   }
 
-  return { apply, deploySettings, applyPatronPolicies, ensurePatronSignIn, clearPatronPassword, setAutoLogon };
+  /**
+   * Lock or unlock the Windows "Uninstall" button for Library PC. We do NOT bake this into the MSI, so a
+   * freshly installed PC can still be removed the normal way (Settings / Control Panel) until staff link it
+   * to the dashboard. Once the PC is enrolled, the service sets NoRemove/NoModify so the app can then only be
+   * removed the sanctioned ways (dashboard button or the offline uninstall code). msiexec /x still works, so
+   * both of those keep working. Found by DisplayName, like the sanctioned uninstall.
+   */
+  async function setUninstallLock(on) {
+    if (process.platform !== 'win32' && run === defaultRun) return false;
+    const val = on ? '1' : '0';
+    const ps = `$ErrorActionPreference='SilentlyContinue'
+      Get-ChildItem 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall','HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall' |
+        ForEach-Object { $p=$_.PSPath; if ((Get-ItemProperty $p).DisplayName -eq 'Library PC') {
+          New-ItemProperty -Path $p -Name NoRemove -PropertyType DWord -Value ${val} -Force | Out-Null
+          New-ItemProperty -Path $p -Name NoModify -PropertyType DWord -Value ${val} -Force | Out-Null } }`;
+    const r = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ps]);
+    if (!r.ok) log.warn(`[uninstall-lock] could not turn ${on ? 'on' : 'off'}: ${r.stderr.trim()}`);
+    else log.info(`[uninstall-lock] Windows uninstall button ${on ? 'disabled (PC is linked)' : 'left enabled (not linked yet)'}`);
+    return r.ok;
+  }
+
+  return { apply, deploySettings, applyPatronPolicies, ensurePatronSignIn, clearPatronPassword, setAutoLogon, setUninstallLock };
 }
 
 // Always, at any security level: patrons can't install apps from the Microsoft Store (they are non-admins, so

@@ -703,6 +703,8 @@ async function main() {
     await sserver.listen();
     sagent.start();
     startProtection(serviceExe, sUiExe, scfg, log);
+    // Not linked yet: keep the Windows "Uninstall" button enabled so a PC installed by mistake is easy to remove.
+    boot.setUninstallLock(false).catch(() => {});
     log.info('[setup] waiting for staff to place this PC (QR code on the screen)');
   }
 
@@ -767,6 +769,10 @@ async function main() {
     }
   }, 30_000);
   startProtection(serviceExe, uiExe, cfg, log);
+  // This PC is linked to the dashboard now: disable the Windows "Uninstall" button so Library PC can only be
+  // removed the sanctioned ways (dashboard button or the offline uninstall code). Until a PC is linked, the
+  // button stays enabled so a mistaken install is easy to remove.
+  boot.setUninstallLock(true).catch(() => {});
   // Pick up Group Policy changes (new server URL, staff password, …) every 30 minutes.
   setInterval(() => { boot.apply().catch((e) => log.warn('[agent] periodic setup', e.message)); }, 30 * 60_000);
 
