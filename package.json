@@ -1,0 +1,8 @@
+{
+  "name": "library-pc-system",
+  "private": true,
+  "description": "code212 lab-PC system (server + PC client). See README. For a safe windowed demo run: npm run demo",
+  "scripts": {
+    "demo": "node tools/demo.js"
+  }
+}
