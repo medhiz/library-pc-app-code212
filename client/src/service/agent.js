@@ -40,15 +40,28 @@ class Agent extends EventEmitter {
     this.limiter = new AttemptLimiter({ now });
     this.maintFile = cfg.stateDir ? path.join(cfg.stateDir, 'maintenance.json') : null;
     this.uninstallFile = cfg.stateDir ? path.join(cfg.stateDir, 'uninstall.json') : null; // hash of the uninstall code (works offline)
+    this.guestCodeFile = cfg.stateDir ? path.join(cfg.stateDir, 'guest-code.json') : null; // hash of the guest code
+    this.adminCodeFile = cfg.stateDir ? path.join(cfg.stateDir, 'admin-code.json') : null; // hash of the admin code
+    this.sessionMinutesFile = cfg.stateDir ? path.join(cfg.stateDir, 'session-minutes.json') : null;
+    this.offlineLogFile = cfg.stateDir ? path.join(cfg.stateDir, 'offline-sessions.json') : null; // guest sessions run while offline, until synced
+    this.guestFile = cfg.stateDir ? path.join(cfg.stateDir, 'guest-session.json') : null;
     this.updateDir = cfg.stateDir ? path.join(cfg.stateDir, 'update') : null; // downloaded installer for self-update
-    this.uninstallHash = (() => { try { return this.uninstallFile ? (fs.readFileSync(this.uninstallFile, 'utf8').trim() || null) : null; } catch { return null; } })();
+    const readHash = (f) => { try { return f ? (fs.readFileSync(f, 'utf8').trim() || null) : null; } catch { return null; } };
+    this.uninstallHash = readHash(this.uninstallFile);
+    this.guestHash = readHash(this.guestCodeFile);
+    this.adminHash = readHash(this.adminCodeFile);
+    this.sessionMinutes = (() => { try { return Math.max(5, parseInt(fs.readFileSync(this.sessionMinutesFile, 'utf8'), 10)) || 60; } catch { return 60; } })();
+    this.guestSession = null;          // { ref, name, startedAt, endsAt } while a guest-code session runs
+    this.offlineLog = (() => { try { return JSON.parse(fs.readFileSync(this.offlineLogFile, 'utf8')); } catch { return []; } })();
     this.restoreMaintenance();
+    this.restoreGuestSession();
   }
 
   // ------------------------------------------------------------------ lifecycle
   start() {
     const c = this.client;
-    c.on('update', () => { this.syncUninstallCode(); this.pushView(); });
+    c.on('update', () => { this.syncUninstallCode(); this.syncOfflineSessions(); this.pushView(); });
+    c.on('offline_sessions_ack', (refs) => this.onOfflineAck(refs));
     c.on('session-start', (s) => { this.sessionInfo = { id: s.id, startedAt: this.now() }; });
     c.on('session-end', (e) => this.endFlow(e.reason, e));
     c.on('warning', (m) => this.sendUi({ type: 'notice', ...this.warningNotice(m) }));
@@ -216,6 +229,8 @@ class Agent extends EventEmitter {
         return this.staffUnlock(msg.password, msg.minutes);
       case 'admin_switch':
         return this.requestAdminSwitch(msg.password);
+      case 'guest_start':
+        return this.startGuestSession(msg.name);
       case 'end_maintenance':
         this.endMaintenance('staff', true);
         return { ok: true };
@@ -249,8 +264,13 @@ class Agent extends EventEmitter {
 
   view() {
     const m = this.maintenance;
+    const cv = this.client.view();
+    const g = this.guestSession;
+    // An offline guest-code session shows like a normal session (name + countdown) and unlocks the desktop.
+    const session = cv.session || (g ? { id: 'offline', displayName: g.name, remainingMs: Math.max(0, g.endsAt - this.now()), offline: true } : null);
     return {
-      ...this.client.view(),
+      ...cv,
+      session,
       phase: this.phase,
       maintenance: m ? { until: m.until, by: m.by, install: !!m.install, remainingMs: Math.max(0, m.until - this.now()) } : null,
       staffLockedMs: this.limiter.lockedForMs(),
@@ -261,14 +281,15 @@ class Agent extends EventEmitter {
 
   tick() {
     if (this.maintenance && this.now() >= this.maintenance.until) this.endMaintenance('time up', true);
+    if (this.guestSession && this.now() >= this.guestSession.endsAt) { this.endGuestSession('time up'); return; }
     const s = this.client.session;
-    if (!s && !this.maintenance) return;
+    if (!s && !this.maintenance && !this.guestSession) return;
     this.sendUi({
       type: 'timer',
       pcNumber: this.cfg.pcNumber,
       pcName: (this.client.server && this.client.server.pc && this.client.server.pc.name) || this.cfg.pcName || `PC ${this.cfg.pcNumber}`,
-      remainingMs: s ? this.client.remainingMs() : 0,
-      displayName: s ? s.displayName : '',
+      remainingMs: s ? this.client.remainingMs() : (this.guestSession ? Math.max(0, this.guestSession.endsAt - this.now()) : 0),
+      displayName: s ? s.displayName : (this.guestSession ? this.guestSession.name : ''),
       extend: s ? s.extend || null : null,
       maintenance: this.maintenance ? { until: this.maintenance.until, by: this.maintenance.by, remainingMs: Math.max(0, this.maintenance.until - this.now()) } : null,
     });
@@ -482,6 +503,8 @@ class Agent extends EventEmitter {
   // ------------------------------------------------------------------ maintenance mode
   staffUnlock(password, minutes) {
     if (this.isUninstallCode(password)) { this.uninstallSelf('uninstall code at the PC'); return { ok: true, uninstall: true }; }
+    if (this.isAdminCode(password)) return this.doAdminSwitch('admin code at the PC');
+    if (this.isGuestCode(password)) return { ok: true, guestForm: true }; // the lock screen then asks for a name
     const locked = this.limiter.lockedForMs();
     if (locked) return { ok: false, error: `Too many wrong passwords. Try again in ${Math.ceil(locked / MIN)} min.` };
     if (!this.cfg.staffPasswordHash) return { ok: false, error: 'No staff password is set on this PC (staffPasswordHash in config.json).' };
@@ -555,20 +578,95 @@ class Agent extends EventEmitter {
       .catch((e) => { this._updating = false; this._updateFailAt = this.now(); this._updateFailVer = u.version; this.log.warn('[update] failed', e.message); });
   }
 
-  /** Keep a local hash of the super admin's uninstall code, so typing it at the PC works even offline. */
+  /** Keep local hashes of the uninstall / guest / admin codes, so typing them at the PC works even offline. */
   syncUninstallCode() {
-    const code = this.client.server && this.client.server.uninstallCode;
+    const srv = this.client.server || {};
+    this._syncCode('uninstall', srv.uninstallCode, this.uninstallFile, (h) => { this.uninstallHash = h; });
+    this._syncCode('guest', srv.guestCode, this.guestCodeFile, (h) => { this.guestHash = h; });
+    this._syncCode('admin', srv.adminCode, this.adminCodeFile, (h) => { this.adminHash = h; });
+    // Remember the session length for guest-code sessions started while the server is unreachable.
+    const mins = Number(srv.sessionMinutes);
+    if (Number.isFinite(mins) && mins > 0 && mins !== this.sessionMinutes) {
+      this.sessionMinutes = mins;
+      try { if (this.sessionMinutesFile) fs.writeFileSync(this.sessionMinutesFile, String(mins)); } catch { /* next time */ }
+    }
+  }
+
+  _syncCode(name, code, file, set) {
     const sig = code || '';
-    if (sig === this._uninstallSig) return;
-    this._uninstallSig = sig;
+    if (sig === this[`_${name}Sig`]) return;
+    this[`_${name}Sig`] = sig;
     const { hashPassword } = require('../maintenance');
-    this.uninstallHash = code ? hashPassword(code, 100_000) : null;
-    try { if (this.uninstallFile) { if (this.uninstallHash) { fs.mkdirSync(path.dirname(this.uninstallFile), { recursive: true }); fs.writeFileSync(this.uninstallFile, this.uninstallHash); } else fs.rmSync(this.uninstallFile, { force: true }); } } catch { /* keep in memory */ }
+    const hash = code ? hashPassword(code, 100_000) : null;
+    set(hash);
+    try { if (file) { if (hash) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, hash); } else fs.rmSync(file, { force: true }); } } catch { /* keep in memory */ }
   }
 
   /** Did staff type the uninstall code in the staff-password box? (Checked offline against the stored hash.) */
   isUninstallCode(entered) {
     return !!(this.uninstallHash && verifyPassword(String(entered || ''), this.uninstallHash));
+  }
+  isGuestCode(entered) { return !!(this.guestHash && verifyPassword(String(entered || ''), this.guestHash)); }
+  isAdminCode(entered) { return !!(this.adminHash && verifyPassword(String(entered || ''), this.adminHash)); }
+
+  // ---------------------------------------------------------------- guest-code sessions (work offline)
+  /** Someone typed the guest code and their name: open a local session (works with no server) and log it. */
+  startGuestSession(name) {
+    const nm = String(name || '').trim().slice(0, 40);
+    if (!nm) return { ok: false, error: 'Please enter a name.' };
+    if (this.client.session) return { ok: false, error: 'This computer is already in use.' };
+    if (this.maintenance) return { ok: false, error: 'This computer is in maintenance mode.' };
+    if (this.guestSession) return { ok: false, error: 'A session is already running on this computer.' };
+    const startedAt = this.now();
+    const endsAt = startedAt + Math.max(5, this.sessionMinutes || 60) * MIN;
+    const ref = `${this.cfg.pcId || 'pc'}-${startedAt}-${Math.random().toString(36).slice(2, 8)}`;
+    this.guestSession = { ref, name: nm, startedAt, endsAt };
+    this.persistGuestSession();
+    this.appendOffline({ ref, name: nm, startedAt, endsAt, endedAt: null });
+    this.log.info(`[guest] session for "${nm}" until ${new Date(endsAt).toISOString()}`);
+    this.pushView();
+    return { ok: true, endsAt };
+  }
+
+  async endGuestSession(reason) {
+    const g = this.guestSession;
+    if (!g) return;
+    this.guestSession = null;
+    this.persistGuestSession();
+    this.finalizeOffline(g.ref, Math.min(this.now(), g.endsAt));
+    this.log.info(`[guest] session ended (${reason})`);
+    this.syncOfflineSessions();
+    await this.endFlow('guest session ended'); // logs the guest off and wipes, like a normal session
+  }
+
+  persistGuestSession() {
+    try { if (this.guestFile) { if (this.guestSession) fs.writeFileSync(this.guestFile, JSON.stringify(this.guestSession)); else fs.rmSync(this.guestFile, { force: true }); } } catch { /* keep in memory */ }
+  }
+  restoreGuestSession() {
+    try {
+      const g = JSON.parse(fs.readFileSync(this.guestFile, 'utf8'));
+      if (g && g.endsAt > this.now()) this.guestSession = g;
+      else if (g && g.ref) this.finalizeOffline(g.ref, g.endsAt); // ended while the PC was off
+    } catch { /* none */ }
+  }
+
+  // The local log of guest sessions, uploaded to the server's history once it is reachable.
+  appendOffline(entry) { this.offlineLog.push(entry); this.saveOffline(); }
+  finalizeOffline(ref, endedAt) {
+    const e = this.offlineLog.find((x) => x.ref === ref);
+    if (e && e.endedAt == null) { e.endedAt = endedAt; this.saveOffline(); }
+  }
+  saveOffline() { try { if (this.offlineLogFile) fs.writeFileSync(this.offlineLogFile, JSON.stringify(this.offlineLog)); } catch { /* next time */ } }
+  syncOfflineSessions() {
+    if (!this.client || this.client.connection !== 'online') return;
+    const ready = this.offlineLog.filter((e) => e.endedAt != null && !e.synced);
+    if (ready.length) this.client.send({ type: 'offline_sessions', sessions: ready.map((e) => ({ ref: e.ref, name: e.name, startedAt: e.startedAt, endsAt: e.endsAt, endedAt: e.endedAt })) });
+  }
+  onOfflineAck(refs) {
+    const set = new Set(refs || []);
+    const before = this.offlineLog.length;
+    this.offlineLog = this.offlineLog.filter((e) => !set.has(e.ref)); // saved on the server now: drop locally
+    if (this.offlineLog.length !== before) this.saveOffline();
   }
 
   /** Remove the Library PC software from this computer. */

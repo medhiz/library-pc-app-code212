@@ -74,6 +74,16 @@
     </form>
   </dialog>
 
+  <dialog id="guest">
+    <form id="guestForm">
+      <h3>Welcome</h3>
+      <p class="dlg-hint">Enter your name to use this computer.</p>
+      <input id="guestName" type="text" autocomplete="off" maxlength="40" placeholder="Your name">
+      <div class="row"><button type="button" id="guestCancel">Cancel</button><button id="guestStartBtn">Start</button></div>
+      <p id="guestErr"></p>
+    </form>
+  </dialog>
+
   <!-- Show mode: a fullscreen image / audio / video pushed to every PC at once, in sync. Covers everything. -->
   <div id="show" hidden aria-hidden="true">
     <img id="showImg" alt="">

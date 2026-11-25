@@ -514,3 +514,49 @@ test('admin QR -> admin account: the guest is signed out and auto-sign-in is tur
   assert.deepEqual(autologon, [false], 'auto-sign-in is turned off so staff can sign in to the admin account');
   assert.ok(agent.adminSwitch, 'the agent is waiting for the admin sign-in');
 });
+
+test('guest code -> name form -> local session, logged for later sync', () => {
+  const { agent } = makeAgent();
+  agent.client.server = { guestCode: 'GUEST-1', sessionMinutes: 45 };
+  agent.syncUninstallCode(); // also syncs the guest/admin codes and the session length
+  assert.ok(agent.isGuestCode('GUEST-1'));
+  assert.equal(agent.isGuestCode('nope'), false);
+  // Typing the guest code in the staff box asks the lock screen to show the name form.
+  assert.deepEqual(agent.staffUnlock('GUEST-1', 30), { ok: true, guestForm: true });
+  // Starting with a name opens a local session and logs it.
+  assert.ok(agent.startGuestSession('  Youssef  ').ok);
+  assert.equal(agent.guestSession.name, 'Youssef');
+  assert.equal(agent.offlineLog.length, 1);
+  assert.equal(agent.offlineLog[0].endedAt, null);
+  // The view shows a session (so the desktop unlocks) with the name and a countdown.
+  const v = agent.view();
+  assert.equal(v.session.displayName, 'Youssef');
+  assert.ok(v.session.offline && v.session.remainingMs > 44 * 60_000);
+});
+
+test('admin code switches to the Windows admin account, offline', { skip: process.platform !== 'win32' }, async () => {
+  const { agent, win } = makeAgent();
+  agent.client.server = { adminCode: 'ADMIN-1' };
+  agent.syncUninstallCode();
+  const autologon = [];
+  agent.boot = { setAutoLogon: async (on) => { autologon.push(on); return true; } };
+  assert.ok(agent.isAdminCode('ADMIN-1'));
+  const r = await agent.staffUnlock('ADMIN-1', 30);
+  assert.ok(r.ok);
+  assert.deepEqual(autologon, [false]);
+  assert.equal(win.logoffs.length, 1);
+});
+
+test('offline sessions upload only when ended, and are dropped once the server acks them', () => {
+  const { agent } = makeAgent();
+  agent.client.connection = 'online';
+  const sent = [];
+  agent.client.send = (m) => { sent.push(m); return true; };
+  agent.offlineLog = [{ ref: 'r1', name: 'A', startedAt: 1, endsAt: 2, endedAt: 2 }, { ref: 'r2', name: 'B', startedAt: 3, endsAt: 4, endedAt: null }];
+  agent.syncOfflineSessions();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].type, 'offline_sessions');
+  assert.deepEqual(sent[0].sessions.map((s) => s.ref), ['r1']); // the still-open one waits
+  agent.onOfflineAck(['r1']);
+  assert.deepEqual(agent.offlineLog.map((e) => e.ref), ['r2']);
+});

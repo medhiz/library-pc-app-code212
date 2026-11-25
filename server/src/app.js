@@ -281,6 +281,8 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
     ['GET', /^\/staff$/, 'superadmin'],
     ['GET', /^\/uninstall-code$/, 'superadmin'],
     ['*', /^\/(uninstall-code|pcs\/[^/]+\/uninstall)$/, 'superadmin'],
+    ['*', /^\/access-codes/, 'superadmin'], // the offline guest / admin codes
+    ['*', /^\/sessions\/[^/]+$/, 'superadmin'], // edit / delete a history entry (GET activity is caught above)
     ['GET', /^\/(enrollment-codes|setup\/[^/]+)$/, 'pcs.manage'],
     ['GET', /./, null], // everything else: any staff member may look
     ['*', /^\/users\/[^/]+\/report$/, null], // any staff member may write a report
@@ -439,6 +441,12 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
   admin.post('/pcs/:id/uninstall', h(async (req, res) => res.json(await library.removeLibraryPc(req.params.id, actor(req)))));
   admin.get('/uninstall-code', h(async (req, res) => res.json({ code: library.uninstallCode() })));
   admin.put('/uninstall-code', h(async (req, res) => res.json(await library.setUninstallCode(req.body.code, actor(req)))));
+  // Offline guest / admin codes typed at the PC's Staff box.
+  admin.get('/access-codes', h(async (req, res) => res.json({ guest: library.guestCode(), admin: library.adminCode() })));
+  admin.put('/access-codes/:which', h(async (req, res) => res.json(await library.setAccessCode(req.params.which === 'admin' ? 'admin' : 'guest', req.body.code, actor(req)))));
+  // Edit the history: rename or delete a session (handy for the names people type at the guest code).
+  admin.patch('/sessions/:id', h(async (req, res) => res.json(await library.renameSession(req.params.id, req.body.label, actor(req)))));
+  admin.delete('/sessions/:id', h(async (req, res) => res.json(await library.deleteSession(req.params.id, actor(req)))));
   admin.post('/broadcast', h(async (req, res) => {
     const text = String(req.body.text || '').trim();
     if (!text) throw new AppError('bad_request', 'Message is empty');

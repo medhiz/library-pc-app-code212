@@ -193,6 +193,27 @@ class Library extends EventEmitter {
     });
   }
 
+  // Two offline codes typed in the lock-screen Staff box. They never remove the app (unlike the uninstall code):
+  //   guest code  -> a name form, then a local guest session (works while the server is down; logged and synced)
+  //   admin code  -> switch to the Windows admin account
+  // Synced to every PC (clientState) and kept as a local hash on the PC so they work with no connection.
+  guestCode() { return String(this.raw.guest_code || ''); }
+  adminCode() { return String(this.raw.admin_code || ''); }
+  setAccessCode(which, code, actor) {
+    const key = which === 'admin' ? 'admin_code' : 'guest_code';
+    return this.locked(async () => {
+      const c = String(code ?? '').trim().slice(0, 40);
+      if (c && c.length < 4) throw new AppError('bad_request', 'The code must be at least 4 characters (or empty to turn it off).');
+      if (c && (c === this.uninstallCode() || c === (which === 'admin' ? this.guestCode() : this.adminCode()))) throw new AppError('bad_request', 'That code is already used for something else. Pick a different one.');
+      await this.db.run('INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [key, c]);
+      this.raw[key] = c;
+      await this.audit(actor, `${key}.set`, c ? 'set/changed' : 'cleared');
+      for (const pc of await this.listPcs()) this.fire('pc', pc.id);
+      this.fire('changed');
+      return { code: c };
+    });
+  }
+
   /** Remove the Library PC software from a PC from the dashboard. */
   removeLibraryPc(pcId, actor) {
     return this.locked(async () => {
@@ -367,6 +388,9 @@ class Library extends EventEmitter {
       securityLevel: s.securityLevel,
       accounts: { manageAdmin: s.manageAdminPassword, adminAccount: s.adminAccount }, // guest + admin account policy // the PC records app + website names (and says so on the lock screen)
       uninstallCode: this.uninstallCode(), // typed in the staff box to remove Library PC (works offline)
+      guestCode: this.guestCode(), // typed in the staff box: name form -> local guest session (works offline)
+      adminCode: this.adminCode(), // typed in the staff box: switch to the Windows admin account (works offline)
+      sessionMinutes: s.sessionMinutes, // how long a guest-code session lasts when the server is unreachable
       update: (s.autoUpdate && this.latestInstaller) ? this.latestInstaller : null, // { version, url, sha256 } – the PC updates itself when free
       devices: this.deviceWatchList(st.pc), // the library's own peripherals this PC must watch
       serverTime: t,
@@ -849,6 +873,51 @@ class Library extends EventEmitter {
       this.fire('pc', pcId);
       this.fire('changed');
     });
+  }
+
+  /**
+   * A PC uploads the guest-code sessions it ran while the server was unreachable. They go straight into the
+   * history (ended), deduped by the PC's own offline_ref so a re-sync never doubles them. Each: { ref, name,
+   * startedAt, endsAt, endedAt }.
+   */
+  recordOfflineSessions(pcId, list) {
+    return this.locked(async () => {
+      await this.mustPc(pcId);
+      let saved = 0;
+      for (const s of (Array.isArray(list) ? list : []).slice(0, 200)) {
+        const ref = String(s.ref || '').slice(0, 64);
+        const startedAt = Number(s.startedAt);
+        if (!ref || !Number.isFinite(startedAt)) continue;
+        const name = String(s.name || 'Guest').slice(0, 40) || 'Guest';
+        const endsAt = Number.isFinite(Number(s.endsAt)) ? Number(s.endsAt) : startedAt + 60 * MIN;
+        const endedAt = Number.isFinite(Number(s.endedAt)) ? Number(s.endedAt) : endsAt;
+        await this.db.run(
+          `INSERT INTO sessions(pc_id, guest_label, started_at, ends_at, ended_at, end_reason, source, offline_ref)
+           VALUES (?, ?, ?, ?, ?, 'offline', 'offline', ?)
+           ON CONFLICT (pc_id, offline_ref) WHERE offline_ref IS NOT NULL
+           DO UPDATE SET ended_at = EXCLUDED.ended_at, guest_label = EXCLUDED.guest_label`,
+          [pcId, name, startedAt, endsAt, endedAt, ref]);
+        saved += 1;
+      }
+      if (saved) { await this.audit(`${pcId} (pc)`, 'session.offline_sync', `${saved} offline session(s)`); this.fire('changed'); }
+      return { saved };
+    });
+  }
+
+  async renameSession(id, label, actor) {
+    const r = await this.db.one('SELECT id FROM sessions WHERE id = ?', [Number(id)]);
+    if (!r) throw new AppError('not_found', 'Session not found.');
+    await this.db.run('UPDATE sessions SET guest_label = ? WHERE id = ?', [String(label || '').slice(0, 40), Number(id)]);
+    await this.audit(actor, 'session.rename', `${id}: ${label}`);
+    this.fire('changed');
+    return { ok: true };
+  }
+
+  async deleteSession(id, actor) {
+    await this.db.run('DELETE FROM sessions WHERE id = ?', [Number(id)]);
+    await this.audit(actor, 'session.delete', String(id));
+    this.fire('changed');
+    return { ok: true };
   }
 
   closeReservation(id, status, actor, { skipQueue = false } = {}) {
@@ -1397,7 +1466,7 @@ class Library extends EventEmitter {
     if (from) { where.push('s.started_at >= ?'); args.push(from); }
     if (to) { where.push('s.started_at < ?'); args.push(to); }
     return this.db.all(`
-      SELECT s.id, s.pc_id, p.number pc_number, s.started_at, s.ends_at, s.ended_at, s.end_reason, s.guest_label, s.extensions,
+      SELECT s.id, s.pc_id, p.number pc_number, s.started_at, s.ends_at, s.ended_at, s.end_reason, s.guest_label, s.extensions, s.source,
              u.id user_id, u.email, u.name
       FROM sessions s LEFT JOIN users u ON u.id = s.user_id LEFT JOIN pcs p ON p.id = s.pc_id
       WHERE ${where.join(' AND ')} ORDER BY s.started_at DESC LIMIT ? OFFSET ?`, [...args, limit, offset]);

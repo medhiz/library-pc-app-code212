@@ -194,6 +194,9 @@ class PcClient extends EventEmitter {
       case 'admin_account':         // an admin scanned this PC's QR and chose the Windows admin account
         this.emit('command', { type: 'admin_account', by: msg.by ? String(msg.by) : '' });
         break;
+      case 'offline_sessions_ack':  // the server saved the guest-code sessions this PC ran while offline
+        this.emit('offline_sessions_ack', Array.isArray(msg.refs) ? msg.refs : []);
+        break;
       case 'admin_password_rotate': // staff pressed "New password" for the admin account
       case 'admin_password_ack':    // the server stored the new admin password
         this.emit('command', { type: msg.type, account: msg.account ? String(msg.account) : null });

@@ -498,3 +498,6 @@ label.exampc > span:nth-child(2) { font-weight: 600; margin-right: auto; }
 .showcard .meta span { color: var(--muted); }
 .showcard .del { margin: 0 10px 10px; }
 #showManualTable td select { max-width: 320px; }
+
+/* Super-admin-only table cells (e.g. history edit) */
+body:not(.is-super) .su-only { display: none; }

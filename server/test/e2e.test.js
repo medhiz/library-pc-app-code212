@@ -1786,3 +1786,29 @@ test('admin QR: an admin scanning a PC can switch it to the Windows admin accoun
   const pr = await patron('POST', '/api/scan', { pcId: pc.cfg.pcId, t, mode: 'admin' });
   assert.notEqual(pr.body.result, 'admin_account');
 });
+
+test('access codes + offline guest sessions: codes reach PCs, sessions upload to history (deduped) and are editable', async () => {
+  const admin = await login('admin@library.org');
+  assert.equal((await admin('PUT', '/api/admin/access-codes/guest', { code: 'GUEST-1' })).status, 200);
+  assert.equal((await admin('PUT', '/api/admin/access-codes/admin', { code: 'ADMINX' })).status, 200);
+  assert.equal((await admin('GET', '/api/admin/access-codes')).body.guest, 'GUEST-1');
+  // The codes and the session length reach the PCs (for offline use).
+  const pc = onlinePcs()[0];
+  await until(() => pc.server && pc.server.guestCode === 'GUEST-1' && pc.server.adminCode === 'ADMINX' && pc.server.sessionMinutes > 0);
+  // A PC uploads a guest session it ran while the server was down.
+  const rec = { ref: 'off-1', name: 'Youssef', startedAt: clock - 30 * MIN, endsAt: clock + 30 * MIN, endedAt: clock - MIN };
+  pc.send({ type: 'offline_sessions', sessions: [rec] });
+  await until(async () => (await admin('GET', '/api/admin/history?q=Youssef')).body.some((r) => r.guest_label === 'Youssef' && r.source === 'offline'));
+  const row = (await admin('GET', '/api/admin/history?q=Youssef')).body.find((r) => r.guest_label === 'Youssef');
+  // Re-syncing the same ref does not duplicate it.
+  pc.send({ type: 'offline_sessions', sessions: [rec] });
+  await wait(150);
+  assert.equal((await admin('GET', '/api/admin/history?q=Youssef')).body.filter((r) => r.guest_label === 'Youssef').length, 1);
+  // A super admin renames then deletes the history entry.
+  assert.equal((await admin('PATCH', `/api/admin/sessions/${row.id}`, { label: 'Youssef A.' })).status, 200);
+  assert.ok((await admin('GET', '/api/admin/history?q=Youssef%20A')).body.some((r) => r.guest_label === 'Youssef A.'));
+  assert.equal((await admin('DELETE', `/api/admin/sessions/${row.id}`)).status, 200);
+  // A plain admin may not set the codes or edit the history.
+  const plain = await login('plain-codes@gmail.com');
+  assert.ok([401, 403].includes((await plain('PUT', '/api/admin/access-codes/guest', { code: 'XYZ1' })).status));
+});

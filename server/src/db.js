@@ -308,6 +308,12 @@ const SCHEMA = `
     created_at BIGINT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS show_media_created ON show_media(created_at);
+
+  -- Sessions a PC started with the guest code while the server was unreachable: logged on the PC and
+  -- uploaded to the history when the server is back. offline_ref is the PC's own id, for dedupe on re-sync.
+  ALTER TABLE sessions ADD COLUMN IF NOT EXISTS source TEXT;        -- 'offline' = guest-code session started while offline
+  ALTER TABLE sessions ADD COLUMN IF NOT EXISTS offline_ref TEXT;   -- PC-generated id (unique per PC)
+  CREATE UNIQUE INDEX IF NOT EXISTS sessions_offline_ref ON sessions(pc_id, offline_ref) WHERE offline_ref IS NOT NULL;
 `;
 
 function toPg(sql) {

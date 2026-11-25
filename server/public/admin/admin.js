@@ -633,10 +633,22 @@
     const params = new URLSearchParams({ q: $('#hq').value, from: $('#hfrom').value, to: $('#hto').value });
     $('#hcsv').href = `/api/admin/export/sessions.csv?${params}`;
     const rows = await api('GET', `/api/admin/history?${params}`).catch(() => []);
-    $('#htable tbody').innerHTML = rows.map((r) => `<tr><td>#${esc(r.pc_number ?? r.pc_id)}</td><td>${r.email ? `${esc(r.name)} <span class="muted">${esc(r.email)}</span>` : esc(r.guest_label || 'Guest')}</td>
-      <td>${dt(r.started_at)}</td><td>${r.ended_at ? hm(r.ended_at) : '<span class="tag in_use">active</span>'}</td><td>${r.ended_at ? Math.round((r.ended_at - r.started_at) / 60000) : '–'}</td><td>${esc(REASON[r.end_reason] || r.end_reason || '')}</td></tr>`).join('')
-      || '<tr><td colspan="6" class="muted">No sessions.</td></tr>';
+    $('#htable tbody').innerHTML = rows.map((r) => `<tr data-sess="${r.id}"><td>#${esc(r.pc_number ?? r.pc_id)}</td><td>${r.email ? `${esc(r.name)} <span class="muted">${esc(r.email)}</span>` : esc(r.guest_label || 'Guest')}${r.source === 'offline' ? ' <span class="tag reserved" title="Started with the guest code while the server was offline">offline</span>' : ''}</td>
+      <td>${dt(r.started_at)}</td><td>${r.ended_at ? hm(r.ended_at) : '<span class="tag in_use">active</span>'}</td><td>${r.ended_at ? Math.round((r.ended_at - r.started_at) / 60000) : '–'}</td><td>${esc(REASON[r.end_reason] || r.end_reason || '')}</td>
+      <td class="su-only">${isSuper() ? `<button class="linkbtn" data-rename="${r.id}" data-name="${esc(r.guest_label || '')}">Rename</button> · <button class="linkbtn" data-delsess="${r.id}">Delete</button>` : ''}</td></tr>`).join('')
+      || '<tr><td colspan="7" class="muted">No sessions.</td></tr>';
   }
+  $('#htable').onclick = async (e) => {
+    const rn = e.target.closest('[data-rename]'); const del = e.target.closest('[data-delsess]');
+    if (rn) {
+      const name = window.prompt('Name for this session:', rn.dataset.name || '');
+      if (name === null) return;
+      act(async () => { await api('PATCH', `/api/admin/sessions/${rn.dataset.rename}`, { label: name }); loadHistory(); }, 'Session renamed');
+    } else if (del) {
+      if (!(await ask('Delete this session from the history?', 'Delete'))) return;
+      act(async () => { await api('DELETE', `/api/admin/sessions/${del.dataset.delsess}`); loadHistory(); }, 'Session deleted');
+    }
+  };
   $('#hgo').onclick = loadHistory;
   $('#hq').onkeydown = (e) => { if (e.key === 'Enter') loadHistory(); };
 
@@ -1133,10 +1145,19 @@
     </form>`).join('');
     $('#staffList').innerHTML = fixed + (rows || '<p class="muted">No other staff yet. Add a Google account above.</p>');
     try { const u = await api('GET', '/api/admin/uninstall-code'); $('#uninstallCode').value = u.code || ''; } catch { /* keep */ }
+    try { const a = await api('GET', '/api/admin/access-codes'); $('#guestCode').value = a.guest || ''; $('#adminCode').value = a.admin || ''; } catch { /* keep */ }
   }
   $('#uninstallForm').onsubmit = (e) => {
     e.preventDefault();
     act(async () => { await api('PUT', '/api/admin/uninstall-code', { code: $('#uninstallCode').value }); }, 'Uninstall code saved');
+  };
+  $('#guestCodeForm').onsubmit = (e) => {
+    e.preventDefault();
+    act(async () => { await api('PUT', '/api/admin/access-codes/guest', { code: $('#guestCode').value }); }, 'Guest code saved');
+  };
+  $('#adminCodeForm').onsubmit = (e) => {
+    e.preventDefault();
+    act(async () => { await api('PUT', '/api/admin/access-codes/admin', { code: $('#adminCode').value }); }, 'Admin code saved');
   };
   $('#staffAdd').onsubmit = (e) => {
     e.preventDefault();

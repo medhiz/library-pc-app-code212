@@ -139,6 +139,13 @@ function createRealtime({ server, library, config, auth, isSecure }) {
           case 'state_request':
             pushState(pcId);
             break;
+          case 'offline_sessions': {
+            // Guest-code sessions the PC ran while the server was down: save to history, ack the refs so the PC drops them.
+            const list = Array.isArray(msg.sessions) ? msg.sessions : [];
+            try { await library.recordOfflineSessions(pcId, list); send(ws, { type: 'offline_sessions_ack', refs: list.map((s) => String(s && s.ref || '')).filter(Boolean) }); }
+            catch (e) { send(ws, { type: 'error', error: e.message }); }
+            break;
+          }
           case 'accounts':          // local accounts + account changes (who, what, when)
             await library.accountsReport(pcId, msg);
             break;

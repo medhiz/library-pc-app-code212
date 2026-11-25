@@ -200,7 +200,7 @@
         <button class="btn secondary" id="hgo">Search</button>
         <a class="btn secondary" id="hcsv" href="/api/admin/export/sessions.csv">Export CSV</a>
       </div>
-      <div class="tablewrap"><table id="htable"><thead><tr><th>PC</th><th>Patron</th><th>Started</th><th>Ended</th><th>Minutes</th><th>Ended by</th></tr></thead><tbody></tbody></table></div>
+      <div class="tablewrap"><table id="htable"><thead><tr><th>PC</th><th>Patron</th><th>Started</th><th>Ended</th><th>Minutes</th><th>Ended by</th><th class="su-only"></th></tr></thead><tbody></tbody></table></div>
     </section>
 
     <!-- USERS -->
@@ -484,6 +484,24 @@
         <form class="toolbar" id="uninstallForm">
           <input name="code" id="uninstallCode" placeholder="e.g. REMOVE-7421" maxlength="40" autocomplete="off">
           <button class="btn">Save code</button>
+        </form>
+      </div>
+      <div class="panel">
+        <h2>Guest &amp; admin codes</h2>
+        <p class="muted">Two codes staff type in the <strong>staff-password box at a PC</strong>. They do <strong>not</strong> remove the software, and both work even when the PC can't reach the server.</p>
+        <ul class="muted" style="margin:0 0 12px;padding-left:18px">
+          <li><strong>Guest code</strong> — asks for a name, then opens a session on that computer. The session is recorded here in <a href="#" data-goto="history">Sessions</a> once the PC is back online (you can rename or delete it there).</li>
+          <li><strong>Admin code</strong> — switches the computer to its Windows admin account (the guest returns when you sign out).</li>
+        </ul>
+        <form class="toolbar" id="guestCodeForm" style="margin-bottom:10px">
+          <label class="small muted" style="min-width:90px">Guest code</label>
+          <input name="code" id="guestCode" placeholder="e.g. GUEST-2024" maxlength="40" autocomplete="off">
+          <button class="btn">Save</button>
+        </form>
+        <form class="toolbar" id="adminCodeForm">
+          <label class="small muted" style="min-width:90px">Admin code</label>
+          <input name="code" id="adminCode" placeholder="e.g. ADMIN-9137" maxlength="40" autocomplete="off">
+          <button class="btn">Save</button>
         </form>
       </div>
     </section>

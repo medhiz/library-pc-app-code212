@@ -259,9 +259,28 @@
     const r = await lpc.staffUnlock($('staffPw').value, Number($('staffMin').value));
     $('staffPw').value = '';
     if (r && r.uninstall) $('staffErr').textContent = 'Removing Library PC from this computer…';
+    else if (r && r.guestForm) { $('staff').close(); openGuestForm(); }
     else if (r && r.ok) $('staff').close();
     else $('staffErr').textContent = (r && r.error) || 'Wrong password.';
   };
+
+  // Guest code: ask for a name, then start a local session (works even with no server).
+  function openGuestForm() {
+    $('guestName').value = ''; $('guestErr').textContent = '';
+    $('guest').showModal(); setTimeout(() => $('guestName').focus(), 50);
+  }
+  if (lpc.guestStart) {
+    $('guestCancel').onclick = () => $('guest').close();
+    $('guestForm').onsubmit = async (e) => {
+      e.preventDefault();
+      const name = $('guestName').value.trim();
+      if (!name) { $('guestErr').textContent = 'Please enter your name.'; return; }
+      $('guestErr').textContent = 'Starting…';
+      const r = await lpc.guestStart(name);
+      if (r && r.ok) $('guest').close();
+      else $('guestErr').textContent = (r && r.error) || 'Could not start.';
+    };
+  }
   $('staffAdmin').onclick = async () => {
     if (!$('staffPw').value) { $('staffErr').textContent = 'Enter the staff password first.'; $('staffPw').focus(); return; }
     $('staffErr').textContent = 'Signing out the guest…';
