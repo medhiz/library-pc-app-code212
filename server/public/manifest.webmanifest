@@ -1,11 +1,11 @@
 {
-  "name": "Library Computers",
-  "short_name": "Library PCs",
+  "name": "code212 Computers",
+  "short_name": "code212",
   "start_url": "/r",
   "scope": "/",
   "display": "standalone",
   "background_color": "#12161d",
-  "theme_color": "#3b44c4",
+  "theme_color": "#3b2f80",
   "icons": [
     { "src": "/assets/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
   ]

@@ -35,7 +35,7 @@ function buildConfig(env = process.env) {
     // Production accepts only HTTPS/WSS (plain-HTTP requests are refused). REQUIRE_TLS=1 turns this on outside production too.
     requireTls: isProd || env.REQUIRE_TLS === '1',
     // Shown in the privacy notice (/privacy).
-    libraryName: env.LIBRARY_NAME || 'the library',
+    libraryName: env.LIBRARY_NAME || 'code212',
     downloadsDir: env.DOWNLOADS_DIR || path.resolve(__dirname, '..', '..', 'release'), // LibraryPC-<version>.msi for the public /install page
     wolDirect: env.WOL_DIRECT !== '0', // the server also broadcasts Wake-on-LAN packets itself (useful when it is in the library's network)
     privacyContact: env.PRIVACY_CONTACT || 'the library help desk',
