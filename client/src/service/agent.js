@@ -731,16 +731,19 @@ async function main() {
   setInterval(() => agent.accountWatcher.check(), 60_000);
   // Task Manager for patrons is a dashboard setting; remember the last value for when the server can't be reached.
   const policyFile = path.join(cfg.stateDir, 'policy.json');
-  let lastTaskManager = (() => { try { return !!JSON.parse(fs.readFileSync(policyFile, 'utf8')).taskManager; } catch { return true; } })();
-  const taskManagerAllowed = () => {
+  const savedPolicy = (() => { try { return JSON.parse(fs.readFileSync(policyFile, 'utf8')); } catch { return {}; } })();
+  let lastTaskManager = savedPolicy.taskManager !== undefined ? !!savedPolicy.taskManager : true;
+  let lastSecurityLevel = savedPolicy.securityLevel === 'low' ? 'low' : 'high';
+  // The current patron lockdown settings from the server, remembered locally so they survive an offline restart.
+  const policyNow = () => {
     const s = client.server;
-    if (s && typeof s.taskManager === 'boolean' && s.taskManager !== lastTaskManager) {
-      lastTaskManager = s.taskManager;
-      try { fs.writeFileSync(policyFile, JSON.stringify({ taskManager: lastTaskManager })); } catch { /* next time */ }
-    }
-    return lastTaskManager;
+    if (s && typeof s.taskManager === 'boolean') lastTaskManager = s.taskManager;
+    if (s && (s.securityLevel === 'low' || s.securityLevel === 'high')) lastSecurityLevel = s.securityLevel;
+    try { fs.writeFileSync(policyFile, JSON.stringify({ taskManager: lastTaskManager, securityLevel: lastSecurityLevel })); } catch { /* next time */ }
+    // In low security the Task Manager is allowed whatever the Task Manager sub-toggle says.
+    return { taskManager: lastSecurityLevel === 'low' ? true : lastTaskManager, securityLevel: lastSecurityLevel };
   };
-  let applied = null; // { sid, taskManager } last written into the patron's hive
+  let applied = null; // { sid, taskManager, securityLevel } last written into the patron's hive
   // At every patron sign-in: pick up the profile (it exists after the first sign-in) and re-apply the restrictions.
   agent.onPatronSignIn = async () => {
     const { profile, patronIsAdmin } = await resolveProfile();
@@ -749,18 +752,18 @@ async function main() {
     const deploy = await boot.deploySettings().catch(() => ({}));
     const apply = deploy.ApplyPatronPolicies === undefined ? true : Number(deploy.ApplyPatronPolicies) !== 0;
     if (apply && profile) {
-      const taskManager = taskManagerAllowed();
-      await boot.applyPatronPolicies(profile.sid, { taskManager });
-      applied = { sid: profile.sid, taskManager };
+      const pol = policyNow();
+      await boot.applyPatronPolicies(profile.sid, pol);
+      applied = { sid: profile.sid, ...pol };
     }
     if (profile) setTimeout(() => agent.reportApps().catch(() => {}), 25_000); // let the desktop settle, then list apps for the dashboard
   };
-  // An admin changed the Task Manager setting: update the signed-in patron's restrictions too.
+  // An admin changed the security level or the Task Manager setting: re-apply to the signed-in patron.
   setInterval(() => {
-    const taskManager = taskManagerAllowed();
-    if (applied && applied.taskManager !== taskManager) {
-      applied.taskManager = taskManager;
-      boot.applyPatronPolicies(applied.sid, { taskManager }).catch(() => {});
+    const pol = policyNow();
+    if (applied && (applied.taskManager !== pol.taskManager || applied.securityLevel !== pol.securityLevel)) {
+      Object.assign(applied, pol);
+      boot.applyPatronPolicies(applied.sid, pol).catch(() => {});
     }
   }, 30_000);
   startProtection(serviceExe, uiExe, cfg, log);

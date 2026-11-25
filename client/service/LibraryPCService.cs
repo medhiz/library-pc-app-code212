@@ -45,8 +45,8 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("Library PC Service")]
 [assembly: System.Reflection.AssemblyProduct("Library PC")]
 [assembly: System.Reflection.AssemblyDescription("Library PC session service")]
-[assembly: System.Reflection.AssemblyVersion("1.15.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.15.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.16.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.16.0.0")]
 
 namespace LibraryPC
 {

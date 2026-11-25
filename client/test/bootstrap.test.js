@@ -115,6 +115,23 @@ test('patron restrictions are written into the signed-in patron hive', async () 
   assert.ok(Object.values(w.reg[list]).includes('taskmgr.exe'));
 });
 
+test('low security: the strict restrictions are cleared, but the Store stays blocked', async () => {
+  const w = fakeWindows();
+  const boot = createBootstrap({ run: w.run, log: quiet, dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'lpc-boot-')) });
+  await boot.applyPatronPolicies('S-1-5-21-1-2-3-1001', { securityLevel: 'high' });
+  const sys = 'HKU\\S-1-5-21-1-2-3-1001\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System';
+  const exp = 'HKU\\S-1-5-21-1-2-3-1001\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer';
+  const list = exp + '\\DisallowRun';
+  assert.equal(w.reg[sys].DisableTaskMgr, '1');
+  await boot.applyPatronPolicies('S-1-5-21-1-2-3-1001', { securityLevel: 'low' });
+  assert.equal(w.reg[sys].DisableTaskMgr, '0', 'Task Manager allowed');
+  assert.equal(w.reg[exp].NoControlPanel, '0', 'Settings/Control Panel allowed');
+  assert.equal(w.reg[exp].NoClose, '0', 'shutdown allowed');
+  assert.equal(w.reg[exp].RemoveWindowsStore, '1', 'still cannot install Store apps');
+  assert.deepEqual(Object.values(w.reg[list] || {}), [], 'no programs blocked in low security');
+});
+
+
 test('no enrollment code: the PC registers itself, waits, and picks up its token once approved', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lpc-boot-'));
   const w = fakeWindows({ gpo: { ServerUrl: 'https://pc.example.org' } });

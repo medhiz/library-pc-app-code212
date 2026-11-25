@@ -281,6 +281,14 @@
           <label>PCs lock at (closing)<input type="time" name="closingTime"></label>
         </div>
         <label>Refuse bookings with less than this left before closing (minutes)<input type="number" name="minSessionMinutes" min="1" max="120"></label>
+        <h2>Security level on the PCs</h2>
+        <label>How locked down the patron desktop is (changeable any time; applies at the next sign-in on each PC)
+          <select name="securityLevel">
+            <option value="high">High — full lockdown: no Task Manager, Settings, Run, Command Prompt or shutdown</option>
+            <option value="low">Low — patrons may use Task Manager, Settings and so on</option>
+          </select>
+        </label>
+        <p class="muted small">At <strong>every</strong> level patrons still <strong>cannot install apps</strong>, and the Library PC app can be removed only two ways: from this dashboard (a PC's panel → Uninstall Library PC) or with the <strong>uninstall code</strong> typed at the PC (Staff tab). The Windows uninstall button is disabled and the app can't be ended in Task Manager. In <em>High</em>, the "Patrons may open Task Manager" option below still applies; in <em>Low</em>, Task Manager is always allowed.</p>
         <h2>Privacy</h2>
         <p class="muted">Patrons' accounts hold only their email and name. Session history, the activity log and accounts not used for this long are deleted automatically.</p>
         <label>Keep history for (days, 0 = forever)<input type="number" name="historyDays" min="0" max="3650"></label>

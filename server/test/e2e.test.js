@@ -1684,3 +1684,14 @@ test('auto-update: the newest installer is offered to PCs (and withheld when aut
   await admin('PUT', '/api/admin/settings', { autoUpdate: true });
   srv.library.latestInstaller = null;
 });
+
+test('security level: low/high reaches the PCs and is validated', async () => {
+  const admin = await login('admin@library.org');
+  const pc = pcs.find((p) => p.view().state === 'free' && srv.library.online.has(p.cfg.pcId));
+  assert.equal(srv.library.settings().securityLevel, 'high', 'default is high');
+  assert.equal((await admin('PUT', '/api/admin/settings', { securityLevel: 'medium' })).status, 400);
+  await admin('PUT', '/api/admin/settings', { securityLevel: 'low' });
+  await until(() => pc.server && pc.server.securityLevel === 'low');
+  await admin('PUT', '/api/admin/settings', { securityLevel: 'high' });
+  await until(() => pc.server.securityLevel === 'high');
+});

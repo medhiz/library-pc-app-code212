@@ -233,6 +233,12 @@ For the local **Patron** account the service applies these itself at every sign-
 
 Also, while the lock screen is showing, the client blocks Alt+Tab, Alt+F4, Alt+Esc, Ctrl+Esc, Ctrl+Shift+Esc and both Windows keys with a keyboard hook. Ctrl+Alt+Del itself can't be blocked by any program; with the settings above its screen offers nothing useful.
 
+### 6.2-sec Security level (how locked down the PCs are)
+**Settings → Security level on the PCs** — change it any time; it applies at each PC's next sign-in.
+- **High** (default): full lockdown — no Task Manager, Settings/Control Panel, Run, Command Prompt/PowerShell, registry editor, shutdown from the Start menu, or Windows-key shortcuts.
+- **Low**: relaxed — patrons may open Task Manager, Settings and so on.
+- **At every level**, patrons still **cannot install apps** (the Microsoft Store is blocked and they are standard users), and the **Library PC app can be removed only two ways**: from the dashboard (a PC's panel → *Uninstall Library PC*) or with the **uninstall code** typed at the PC (Staff tab). The Windows Uninstall button is disabled and the app can't be ended in Task Manager — these never relax, whatever the level.
+
 ### 6.2a Task Manager, and why patrons can't end Library PC
 - **Settings → Privacy → Patrons may open Task Manager** (on by default). When it is on, patrons can open Task Manager and end their own programs (a frozen browser, for example). Each PC applies the change within 30 seconds, or at the next sign-in.
 - **Library PC can't be ended by patrons.** Every 10 seconds the service gives the Library PC processes in the patron's session (`Library PC.exe`, and the keyboard helper `LibraryPCService.exe`) Windows permissions that let patrons *see* them but not end, suspend or change them. **End task** answers *Access is denied*, and so does `taskkill`. If a page of the app stops, it reloads at once. The service itself runs as SYSTEM in the background, so patrons can't end it either.
