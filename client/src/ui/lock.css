@@ -126,3 +126,15 @@ dialog select { font: inherit; padding: 4px 6px; border-radius: 8px; border: 1px
 #showWait { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: rgba(255,255,255,.8);
             font: 700 4vmin "Segoe UI", system-ui, sans-serif; background: #000; }
 #showWait[hidden] { display: none; }
+
+/* ---------------------------------------------------------------- Free PC: background + corner button */
+body.has-bg { background-image: var(--lock-bg); background-size: cover; background-position: center; }
+/* When free and not yet revealed, hide the panels so only the background + corner button show. */
+body.idle-hidden #qrPanel, body.idle-hidden #codePanel { display: none !important; }
+body.idle-hidden #footer { opacity: 0; }
+#useBtn { position: fixed; right: 4vmin; bottom: 4vmin; z-index: 40; padding: 2vmin 3.4vmin; border: none; border-radius: 2vmin;
+          font: 700 2.6vmin var(--font); color: #fff; cursor: pointer;
+          background: linear-gradient(135deg, var(--accent), var(--accent-strong, var(--accent)));
+          box-shadow: 0 1.4vmin 4vmin rgba(0, 0, 0, .45); }
+#useBtn:hover { filter: brightness(1.08); }
+#useBtn[hidden] { display: none; }

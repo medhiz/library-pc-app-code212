@@ -674,6 +674,7 @@ class Agent extends EventEmitter {
     if (this._uninstalling) return;
     this._uninstalling = true;
     this.log.warn(`[uninstall] removing Library PC (${by})`);
+    try { this.client.send({ type: 'uninstall_attempt', by: String(by || '') }); } catch { /* offline: can't notify */ }
     this.sendUi({ type: 'notice', title: 'Removing Library PC', text: 'Library staff are removing this software from this computer. It will restart to a normal Windows sign-in.', level: 'warn' });
     if (this.cfg.devMode || process.platform !== 'win32') { this.log.info('[uninstall] devMode/non-Windows: not actually uninstalling'); this.emit('uninstall', by); return; }
     (async () => {

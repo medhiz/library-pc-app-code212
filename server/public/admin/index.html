@@ -356,6 +356,10 @@
         <label class="check"><input type="checkbox" name="installPage"> Public page <a href="/install" target="_blank">/install</a> where staff download the PC app (it only works on PCs that staff approve or that have an enrollment code)</label>
         <h2>Lock screen</h2>
         <label>Message on the lock screen<input name="lockMessage" maxlength="200"></label>
+        <label>Background image <span class="muted">(shown behind the “Use this computer” button when a PC is free; a free PC does not show the QR code until the button is pressed)</span>
+          <span class="logo-row"><img id="lockBgPreview" alt="" hidden style="max-height:52px;border-radius:8px">
+          <input type="file" id="lockBgFile" accept="image/png,image/jpeg,image/webp,image/gif">
+          <button type="button" class="btn secondary small" id="lockBgClear">Remove</button></span></label>
         <button class="btn">Save settings</button>
         <span class="saved" id="savedMsg" hidden>Saved ✓</span>
       </form>

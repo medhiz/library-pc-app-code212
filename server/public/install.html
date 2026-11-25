@@ -81,8 +81,10 @@
       const server = d.serverUrl || location.origin;
       const file = d.file || 'LibraryPC.msi';
       $('srv1').textContent = server; $('srv2').textContent = server;
-      $('cmdOne').textContent = `msiexec /i "%USERPROFILE%\\Downloads\\${file}" /qn SERVERURL=${server}`;
-      $('cmdMany').textContent = `msiexec /i "\\\\fileserver\\deploy\\${file}" /qn SERVERURL=${server} ENROLLMENTCODE=XXXX-XXXX-XXXX`;
+      // /qb shows a progress bar and any error (/qn is silent, so a wrong path or missing admin fails with no message).
+      // A log is written to %TEMP% in case the install fails. Run in Command Prompt (cmd) so %USERPROFILE% expands.
+      $('cmdOne').textContent = `msiexec /i "%USERPROFILE%\\Downloads\\${file}" /qb /L*v "%TEMP%\\LibraryPC-install.log" SERVERURL=${server}`;
+      $('cmdMany').textContent = `msiexec /i "\\\\fileserver\\deploy\\${file}" /qb SERVERURL=${server} ENROLLMENTCODE=XXXX-XXXX-XXXX`;
       $('httpWarn').hidden = !/^http:/.test(server);
       if (!d.available) {
         $('dlMeta').textContent = 'The installer has not been put on this server yet. Ask your administrator to copy LibraryPC-<version>.msi into the downloads folder.';

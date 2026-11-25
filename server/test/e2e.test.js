@@ -1812,3 +1812,19 @@ test('access codes + offline guest sessions: codes reach PCs, sessions upload to
   const plain = await login('plain-codes@gmail.com');
   assert.ok([401, 403].includes((await plain('PUT', '/api/admin/access-codes/guest', { code: 'XYZ1' })).status));
 });
+
+test('lock-screen background reaches the PCs; a PC can report an uninstall attempt', async () => {
+  const admin = await login('admin@library.org');
+  const up = await admin('POST', '/api/admin/assets', { mime: 'image/png', data: RED_PNG });
+  assert.equal(up.status, 200, JSON.stringify(up.body));
+  assert.equal((await admin('PUT', '/api/admin/lock-background', { assetId: up.body.id })).status, 200);
+  const pc = onlinePcs()[0];
+  await until(() => pc.server && typeof pc.server.lockBackground === 'string' && pc.server.lockBackground.includes(up.body.id));
+  // Reporting an uninstall attempt is accepted and does not drop the connection.
+  pc.send({ type: 'uninstall_attempt', by: 'uninstall code at the PC' });
+  await wait(100);
+  assert.equal(pc.connection, 'online');
+  // Clearing the background removes it from the PCs' state.
+  assert.equal((await admin('PUT', '/api/admin/lock-background', { assetId: '' })).status, 200);
+  await until(() => pc.server && !pc.server.lockBackground);
+});

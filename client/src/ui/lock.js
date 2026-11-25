@@ -6,6 +6,7 @@
   let code = '';
   let busy = false;
   let view = null;
+  let revealed = false; // a free PC shows only the corner button until it is pressed
   let resTimerBase = null; // { ms, at }
   let idleTimer = null;
   let examTick = null;
@@ -27,6 +28,9 @@
     const showOn = view.show && !view.session && view.state !== 'in_use' && view.state !== 'exam';
     applyShow(showOn ? view.show : null, view.clockOffset || 0);
     clearInterval(examTick); examTick = null;
+    applyBackground();
+    if (view.state !== 'free') revealed = false; // reset the corner-button reveal once the PC is used / reserved
+    $('useBtn').hidden = true; document.body.classList.remove('idle-hidden'); // the free/reserved view re-sets these
     $('trackNote').hidden = !view.tracking;
     $('pcNumber').textContent = view.pc.name || `#${view.pc.number}`;
     const ready = view.phase === 'ready';
@@ -49,6 +53,11 @@
       // Rendered as an <img> data URI so the SVG can never run script.
       $('qrImg').src = `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(view.qrSvg)))}`;
     }
+    // The "free PC shows only a corner button" behaviour (background was applied above).
+    const reserved = view.state === 'reserved';
+    const showPanels = reserved || revealed; // reserved PCs show the QR + code place automatically
+    document.body.classList.toggle('idle-hidden', !showPanels);
+    $('useBtn').hidden = showPanels;
     $('lockMessage').textContent = view.lockMessage || '';
     const badge = $('statusBadge');
     if (view.state === 'reserved') {
@@ -290,6 +299,12 @@
     else if (r && r.ok) { $('staff').close(); }
     else $('staffErr').textContent = (r && r.error) || 'Could not switch.';
   };
+
+  function applyBackground() {
+    if (view && view.lockBackground) { document.body.style.setProperty('--lock-bg', `url("${view.lockBackground}")`); document.body.classList.add('has-bg'); }
+    else document.body.classList.remove('has-bg');
+  }
+  $('useBtn').onclick = () => { revealed = true; render(); };
 
   lpc.on('state', (v) => { view = v; render(); });
 

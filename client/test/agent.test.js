@@ -560,3 +560,9 @@ test('offline sessions upload only when ended, and are dropped once the server a
   agent.onOfflineAck(['r1']);
   assert.deepEqual(agent.offlineLog.map((e) => e.ref), ['r2']);
 });
+
+test('removing the app reports an uninstall attempt to the server', () => {
+  const { agent } = makeAgent({ cfg: { devMode: true } }); // devMode: it does not really uninstall
+  agent.uninstallSelf('uninstall code at the PC');
+  assert.ok(agent.client.sent.some((m) => m.type === 'uninstall_attempt' && /uninstall code/.test(m.by)));
+});

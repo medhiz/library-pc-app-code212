@@ -139,6 +139,9 @@ function createRealtime({ server, library, config, auth, isSecure }) {
           case 'state_request':
             pushState(pcId);
             break;
+          case 'uninstall_attempt': // someone is removing Library PC from this PC: alert the admins
+            await library.reportUninstall(pcId, msg.by).catch(() => {});
+            break;
           case 'offline_sessions': {
             // Guest-code sessions the PC ran while the server was down: save to history, ack the refs so the PC drops them.
             const list = Array.isArray(msg.sessions) ? msg.sessions : [];
@@ -225,6 +228,7 @@ function createRealtime({ server, library, config, auth, isSecure }) {
   // Reports about patrons: shown to super admins (they decide whether to block).
   library.on('staff-alert', (a) => { const msg = JSON.stringify({ type: 'alert', data: { ...a, category: 'report' } }); for (const c of adminWss.clients) if (c.readyState === 1 && auth.isSuper(c.user)) c.send(msg); });
   library.on('device-alert', (a) => { const msg = JSON.stringify({ type: 'alert', data: a }); for (const c of adminWss.clients) if (c.readyState === 1) c.send(msg); });
+  library.on('app-alert', (a) => { const msg = JSON.stringify({ type: 'alert', data: { ...a, category: 'app' } }); for (const c of adminWss.clients) if (c.readyState === 1) c.send(msg); });
   library.on('pc-apps', (pcId) => { const msg = JSON.stringify({ type: 'apps', pcId }); for (const c of adminWss.clients) if (c.readyState === 1) c.send(msg); });
   adminWss.on('connection', async (ws, req, user) => {
     ws.isAlive = true;

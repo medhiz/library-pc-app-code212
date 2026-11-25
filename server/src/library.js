@@ -199,6 +199,28 @@ class Library extends EventEmitter {
   // Synced to every PC (clientState) and kept as a local hash on the PC so they work with no connection.
   guestCode() { return String(this.raw.guest_code || ''); }
   adminCode() { return String(this.raw.admin_code || ''); }
+
+  // A background image for the PC lock screen (asset id). Shown behind the corner button when a PC is free.
+  lockBackground() { return String(this.raw.lock_background || ''); }
+  setLockBackground(assetId, actor) {
+    return this.locked(async () => {
+      const id = String(assetId ?? '').trim();
+      if (id && !/^[a-f0-9]{32}$/.test(id)) throw new AppError('bad_request', 'Bad image id.');
+      await this.db.run('INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', ['lock_background', id]);
+      this.raw.lock_background = id;
+      await this.audit(actor, 'lock_background.set', id ? 'set' : 'cleared');
+      for (const pc of await this.listPcs()) this.fire('pc', pc.id);
+      this.fire('changed');
+      return { assetId: id };
+    });
+  }
+
+  /** A PC reports that someone is removing Library PC (dashboard, uninstall code, or the Windows uninstaller). */
+  async reportUninstall(pcId, by) {
+    const pc = await this.getPc(pcId).catch(() => null);
+    await this.audit(`${pcId} (pc)`, 'app.uninstall_attempt', String(by || '').slice(0, 80));
+    this.fire('app-alert', { pcId, pcName: pc ? pc.name : pcId, zone: pc ? pc.location || '' : '', by: String(by || '').slice(0, 80), at: this.now() });
+  }
   setAccessCode(which, code, actor) {
     const key = which === 'admin' ? 'admin_code' : 'guest_code';
     return this.locked(async () => {
@@ -391,6 +413,7 @@ class Library extends EventEmitter {
       guestCode: this.guestCode(), // typed in the staff box: name form -> local guest session (works offline)
       adminCode: this.adminCode(), // typed in the staff box: switch to the Windows admin account (works offline)
       sessionMinutes: s.sessionMinutes, // how long a guest-code session lasts when the server is unreachable
+      lockBackground: this.lockBackground() ? `${this.publicUrl}/api/map/asset/${this.lockBackground()}` : null, // admin-chosen lock-screen background
       update: (s.autoUpdate && this.latestInstaller) ? this.latestInstaller : null, // { version, url, sha256 } – the PC updates itself when free
       devices: this.deviceWatchList(st.pc), // the library's own peripherals this PC must watch
       serverTime: t,

@@ -282,6 +282,7 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
     ['GET', /^\/uninstall-code$/, 'superadmin'],
     ['*', /^\/(uninstall-code|pcs\/[^/]+\/uninstall)$/, 'superadmin'],
     ['*', /^\/access-codes/, 'superadmin'], // the offline guest / admin codes
+    ['*', /^\/lock-background/, 'settings'], // lock-screen background image
     ['*', /^\/sessions\/[^/]+$/, 'superadmin'], // edit / delete a history entry (GET activity is caught above)
     ['GET', /^\/(enrollment-codes|setup\/[^/]+)$/, 'pcs.manage'],
     ['GET', /./, null], // everything else: any staff member may look
@@ -444,6 +445,9 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
   // Offline guest / admin codes typed at the PC's Staff box.
   admin.get('/access-codes', h(async (req, res) => res.json({ guest: library.guestCode(), admin: library.adminCode() })));
   admin.put('/access-codes/:which', h(async (req, res) => res.json(await library.setAccessCode(req.params.which === 'admin' ? 'admin' : 'guest', req.body.code, actor(req)))));
+  // Lock-screen background image (shown behind the corner button when a PC is free). Upload via /assets, then set the id.
+  admin.get('/lock-background', h(async (req, res) => res.json({ assetId: library.lockBackground(), url: library.lockBackground() ? `/api/map/asset/${library.lockBackground()}` : null })));
+  admin.put('/lock-background', h(async (req, res) => res.json(await library.setLockBackground(req.body.assetId, actor(req)))));
   // Edit the history: rename or delete a session (handy for the names people type at the guest code).
   admin.patch('/sessions/:id', h(async (req, res) => res.json(await library.renameSession(req.params.id, req.body.label, actor(req)))));
   admin.delete('/sessions/:id', h(async (req, res) => res.json(await library.deleteSession(req.params.id, actor(req)))));

@@ -329,6 +329,7 @@ class PcClient extends EventEmitter {
       reservationRemainingMs: s && s.reservation ? s.reservation.arriveByRemainingMs : null,
       exam: s ? s.exam || null : null, // online exam: held PC (keypad for the exam code) or an open exam
       show: s && this.connection === 'online' ? s.show || null : null, // synchronized image / audio / video show
+      lockBackground: s ? s.lockBackground || null : null, // admin-chosen lock-screen background image
       clockOffset: this.clockOffset || 0, // serverTime - localTime, so the lock screen starts the show on time
       session: this.session ? { id: this.session.id, displayName: this.session.displayName, remainingMs: this.remainingMs(), extend: this.session.extend || null } : null,
     };

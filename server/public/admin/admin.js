@@ -143,6 +143,7 @@
     } catch { /* no audio */ }
   }
   function deviceAlert(a) {
+    if (a.category === 'app') { toast(`⚠ ${a.pcName}: someone is removing the Library PC app${a.by ? ` (${a.by})` : ''}`, true); beep(); return; }
     if (a.category === 'report') { toast(`⚑ ${a.title}: ${a.text}`, true); beep(); refreshReportBadge(); if (!$('#tab-reports').hidden) loadReports(); return; }
     if (a.category === 'account') {
       toast(a.type === 'extra_account' ? '⚠ ' + a.pcName + ': extra account "' + a.account + '" (not the guest or admin)' : '⚠ ' + a.pcName + ': ' + (a.label || a.type) + ' – ' + a.account + ', by ' + a.by + (a.action ? ' (' + a.action + ')' : ''), true);
@@ -903,6 +904,25 @@
     }
     toggleSilentWarn();
     if ($('#latestVer')) $('#latestVer').textContent = (snap && snap.latestVersion) || '—';
+    try { const bg = await api('GET', '/api/admin/lock-background'); setLockBgPreview(bg.url); } catch { /* keep */ }
+  }
+  function setLockBgPreview(url) {
+    const img = $('#lockBgPreview');
+    if (url) { img.src = url; img.hidden = false; } else { img.removeAttribute('src'); img.hidden = true; }
+  }
+  if ($('#lockBgFile')) {
+    $('#lockBgFile').addEventListener('change', (e) => {
+      const file = e.target.files[0]; e.target.value = '';
+      if (!file) return;
+      const fr = new FileReader();
+      fr.onload = () => act(async () => {
+        const up = await api('POST', '/api/admin/assets', { mime: file.type, data: String(fr.result).split(',')[1] || '' });
+        await api('PUT', '/api/admin/lock-background', { assetId: up.id });
+        setLockBgPreview(`/api/map/asset/${up.id}`);
+      }, 'Background saved');
+      fr.readAsDataURL(file);
+    });
+    $('#lockBgClear').addEventListener('click', () => act(async () => { await api('PUT', '/api/admin/lock-background', { assetId: '' }); setLockBgPreview(null); }, 'Background removed'));
   }
   const toggleSilentWarn = () => { const el = $('#silentWarn'); if (el) el.hidden = $('#settingsForm').elements.remoteView.value !== 'silent'; };
   $('#settingsForm').elements.remoteView.addEventListener('change', toggleSilentWarn);
