@@ -123,7 +123,7 @@ function lockWindowOptions(display, primary) {
     show: false, frame: false, kiosk: !dev && primary, fullscreen: true, alwaysOnTop: !dev,
     skipTaskbar: !dev, resizable: dev, minimizable: dev, closable: dev, movable: dev,
     backgroundColor: '#0f2233', title: 'Library PC',
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, devTools: !!dev },
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, devTools: !!dev, autoplayPolicy: 'no-user-gesture-required' },
   };
 }
 

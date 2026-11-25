@@ -63,7 +63,11 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
   // Small JSON bodies everywhere, except floor plans and plan images.
   const smallJson = express.json({ limit: '64kb' });
   const bigJson = express.json({ limit: '12mb' });
-  app.use((req, res, next) => (/^\/api\/admin\/(layouts|assets)/.test(req.path) ? bigJson : smallJson)(req, res, next));
+  const showJson = express.json({ limit: '96mb' }); // show media (audio / video) is uploaded base64
+  app.use((req, res, next) => {
+    if (/^\/api\/admin\/show\/media/.test(req.path)) return showJson(req, res, next);
+    return (/^\/api\/admin\/(layouts|assets)/.test(req.path) ? bigJson : smallJson)(req, res, next);
+  });
 
   const pub = path.join(__dirname, '..', 'public');
   // Revalidate on every load (ETag) so an update reaches phones immediately.
@@ -174,6 +178,12 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
     if (!a) return res.status(404).end();
     res.type(a.mime).set('Cache-Control', 'public, max-age=31536000, immutable').set('Content-Security-Policy', "default-src 'none'").send(a.data);
   }));
+  // Show media (image / audio / video) played on the PCs during a show. Served to the PC lock screens.
+  app.get('/api/show/media/:id', h(async (req, res) => {
+    const m = await library.getShowMedia(req.params.id);
+    if (!m) return res.status(404).end();
+    res.type(m.mime).set('Cache-Control', 'public, max-age=86400').set('Accept-Ranges', 'none').send(m.data);
+  }));
 
   // ------------------------------------------------------------ new PCs: self-registration, waiting for approval
   const registerLimit = failureLimiter({ max: 30, windowMs: 10 * 60_000 });
@@ -276,6 +286,7 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
     ['*', /^\/(pcs$|pcs\/(create|count)$|pcs\/[^/]+$|pcs\/[^/]+\/(token|install|devices|devices\/scan|apps\/scan|apps\/remove)$|enrollment-codes|devices\/requests|setup\/)/, 'pcs.manage'],
     ['*', /^\/layouts/, 'map'],
     ['*', /^\/(display-settings|screens|assets)/, 'displays'],
+    ['*', /^\/show(\/|$)/, 'shows'], // upload / start / stop a show (GET is caught above: any staff may look)
     ['*', /^\/(users\/[^/]+\/limits|queue\/)/, 'patrons'],
     ['*', /^\/(pcs\/[^/]+\/[a-z-]+(\/end)?|broadcast)$/, 'pcs.control'],
     ['*', /^\/exams/, 'superadmin'], // only super admins create or cancel exams (GET is caught above: any staff may look)
@@ -366,6 +377,12 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
   admin.put('/screens/:id', h(async (req, res) => res.json(await library.saveScreen(Number(req.params.id), req.body, actor(req)))));
   admin.delete('/screens/:id', h(async (req, res) => { await library.deleteScreen(Number(req.params.id), actor(req)); res.json({ ok: true }); }));
   admin.post('/assets', h(async (req, res) => res.json(await library.putAsset(String(req.body.mime || ''), req.body.data, actor(req)))));
+  // Show mode: push an image / audio / video to every PC at once, synchronized.
+  admin.get('/show', h(async (req, res) => res.json({ state: library.showState(), media: await library.showMediaList() })));
+  admin.post('/show/media', h(async (req, res) => res.json(await library.addShowMedia(req.body.kind, req.body.mime, req.body.name, req.body.data, actor(req)))));
+  admin.delete('/show/media/:id', h(async (req, res) => res.json(await library.deleteShowMedia(req.params.id, actor(req)))));
+  admin.post('/show/start', h(async (req, res) => res.json(await library.startShow(req.body, actor(req)))));
+  admin.post('/show/stop', h(async (req, res) => res.json(await library.stopShow(actor(req)))));
 
   admin.patch('/pcs/:id',h(async (req, res) => { await library.updatePc(req.params.id, req.body, actor(req)); res.json({ ok: true }); }));
   admin.delete('/pcs/:id', h(async (req, res) => { await library.deletePc(req.params.id, actor(req)); res.json({ ok: true }); }));

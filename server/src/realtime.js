@@ -195,6 +195,8 @@ function createRealtime({ server, library, config, auth, isSecure }) {
   library.on('maintenance', (pcId, until, by, install) => enqueue(pcId, () => send(pcSockets.get(pcId), { type: 'maintenance', until, by, install: !!install })));
   library.on('command', (pcId, cmd) => enqueue(pcId, () => send(pcSockets.get(pcId), cmd)));
   library.on('maintenance-end', (pcId) => enqueue(pcId, () => send(pcSockets.get(pcId), { type: 'maintenance_end' })));
+  // Show started / stopped: refresh every connected PC's state so they all start together.
+  library.on('show', () => { for (const id of pcSockets.keys()) pushState(id); });
   // Token rotated or revoked: drop the connection; only the new token can reconnect.
   library.on('pc-revoked', (pcId) => { const ws = pcSockets.get(pcId); if (ws) ws.close(4003, 'device token changed'); });
 

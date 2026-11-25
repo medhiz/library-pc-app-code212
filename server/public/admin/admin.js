@@ -119,7 +119,7 @@
     $$('.tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === name)));
     $$('.tab').forEach((s) => { s.hidden = s.id !== `tab-${name}`; });
     if (name !== 'map' && window.MapEditor) window.MapEditor.hide();
-    ({ map: () => window.MapEditor && window.MapEditor.show(), stats: loadStats, history: loadHistory, users: loadUsers, settings: loadSettings, pcs: renderPcTable, audit: loadAudit, reports: loadReports, exams: loadExams, staff: loadStaff, displays: () => window.Displays && window.Displays.show() })[name]?.();
+    ({ map: () => window.MapEditor && window.MapEditor.show(), stats: loadStats, history: loadHistory, users: loadUsers, settings: loadSettings, pcs: renderPcTable, audit: loadAudit, reports: loadReports, exams: loadExams, staff: loadStaff, displays: () => window.Displays && window.Displays.show(), show: () => window.Show && window.Show.show() })[name]?.();
     try { localStorage.setItem('lpc-tab', name); } catch { /* ignore */ }
   }
   $$('.tabs button').forEach((b) => { b.onclick = () => showTab(b.dataset.tab); });
@@ -1022,6 +1022,7 @@
   }
   window.LPC = {
     api, ask, toast, esc, act,
+    may: (perm) => may(perm),
     getSnap: () => snap,
     remaining: (p) => remaining(p),
     openPc: (id) => { openUser = null; openPc = id; renderDrawer(); },

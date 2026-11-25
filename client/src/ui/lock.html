@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: http: https:; media-src 'self' http: https:; style-src 'self'; script-src 'self'">
   <title>code212</title>
   <link rel="stylesheet" href="lock.css">
 </head>
@@ -73,6 +73,18 @@
       <p id="staffErr"></p>
     </form>
   </dialog>
+
+  <!-- Show mode: a fullscreen image / audio / video pushed to every PC at once, in sync. Covers everything. -->
+  <div id="show" hidden aria-hidden="true">
+    <img id="showImg" alt="">
+    <video id="showVid" playsinline></video>
+    <audio id="showSnd"></audio>
+    <div id="showAudio" hidden>
+      <svg class="showmark" viewBox="0 0 96 96" aria-hidden="true"><defs><linearGradient id="showg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4a3a9e"/><stop offset="1" stop-color="#2a2168"/></linearGradient></defs><rect width="96" height="96" rx="24" fill="url(#showg)"/><text x="48" y="45" text-anchor="middle" font-family="'Segoe UI', system-ui, Arial, sans-serif" font-weight="800" font-size="29" fill="#fff">&lt;/&gt;</text><text x="48" y="74" text-anchor="middle" font-family="'Segoe UI', system-ui, Arial, sans-serif" font-weight="800" font-size="25" letter-spacing="1" fill="#d44fa8">212</text></svg>
+      <div class="eq" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+    </div>
+    <div id="showWait" hidden>Starting…</div>
+  </div>
 
   <script src="lock.js"></script>
 </body>

@@ -102,3 +102,27 @@ dialog select { font: inherit; padding: 4px 6px; border-radius: 8px; border: 1px
 .setupsteps li { margin-bottom: .6vmin; }
 .setupcode { font: 800 6.4vmin/1 "Cascadia Mono", Consolas, monospace; letter-spacing: .14em; text-align: center; padding: 2.2vmin 1vmin; border-radius: 2vmin;
              background: rgba(0, 0, 0, .25); border: 2px dashed rgba(143, 151, 255, .45); color: #fff; }
+
+/* ---------------------------------------------------------------- Show mode (fullscreen, covers all) */
+#show { position: fixed; inset: 0; z-index: 9999; background: #000; overflow: hidden; display: block; }
+#show[hidden] { display: none; }
+#showImg, #showVid { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; background: #000; }
+#showVid { display: none; }
+#showImg { display: none; }
+#show.kind-image #showImg { display: block; }
+#show.kind-video #showVid { display: block; }
+/* Audio: a calm branded backdrop with an equalizer so the screen isn't blank. */
+#showAudio { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4vmin;
+             background: radial-gradient(120% 120% at 50% 40%, #2c2470 0%, #1a1550 55%, #0b0a24 100%); }
+#showAudio[hidden] { display: none; }
+#showAudio .showmark { width: 22vmin; height: 22vmin; filter: drop-shadow(0 1vmin 3vmin rgba(0,0,0,.45)); }
+#showAudio .eq { display: flex; align-items: flex-end; gap: 1.1vmin; height: 10vmin; }
+#showAudio .eq span { width: 1.6vmin; background: linear-gradient(#d44fa8, #8b7bdd); border-radius: 1vmin; animation: eq 1s ease-in-out infinite; }
+#showAudio .eq span:nth-child(1){ animation-delay: -.9s } #showAudio .eq span:nth-child(2){ animation-delay: -.2s }
+#showAudio .eq span:nth-child(3){ animation-delay: -.6s } #showAudio .eq span:nth-child(4){ animation-delay: -.1s }
+#showAudio .eq span:nth-child(5){ animation-delay: -.5s } #showAudio .eq span:nth-child(6){ animation-delay: -.3s }
+#showAudio .eq span:nth-child(7){ animation-delay: -.7s }
+@keyframes eq { 0%,100%{ height: 2vmin } 50%{ height: 10vmin } }
+#showWait { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: rgba(255,255,255,.8);
+            font: 700 4vmin "Segoe UI", system-ui, sans-serif; background: #000; }
+#showWait[hidden] { display: none; }

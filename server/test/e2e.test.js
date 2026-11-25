@@ -156,7 +156,7 @@ test('scan flow: scanning the reserved PC\'s QR with the same account unlocks it
   const pc = pcFor(r.pcId);
   await until(() => pc.view().state === 'reserved');
   // Scanning a different PC tells the patron where to go.
-  const other = pcs.find((p) => p !== pc && p.server.qrUrl);
+  const other = onlinePcs().find((p) => p !== pc && p.server.qrUrl);
   const wrongScan = await alice('POST', '/api/scan', { pcId: other.cfg.pcId, t: new URL(other.server.qrUrl).searchParams.get('t') });
   assert.equal(wrongScan.status, 409);
   assert.match(wrongScan.body.message, new RegExp(`reserved computer is ${r.pcName}`), 'patrons see PC names');
@@ -1152,7 +1152,7 @@ test('public install page: newest installer offered with checksum, safe download
 
   const page = await fetch(`${base}/install`);
   assert.equal(page.status, 200);
-  assert.match(await page.text(), /Install Library PC/);
+  assert.match(await page.text(), /Install code212 Computers/);
   const info = await (await fetch(`${base}/api/public/installer`)).json();
   assert.equal(info.available, true);
   assert.equal(info.version, '1.10.2', '1.10 is newer than 1.9');
@@ -1287,7 +1287,7 @@ test('apps & website names: only when turned on, names only, merged per session,
   pc.send({ type: 'activity', sessionId: sid, apps: [{ name: 'Microsoft Word', seconds: 45 }] });
   pc.send({ type: 'activity', sessionId: sid, sites: [{ domain: 'wikipedia.org', visits: 3 }, { domain: 'https://evil.example/path?q=secret', visits: 1 }, { domain: 'not a domain', visits: 1 }] });
   // Another PC can't add to this session.
-  const other = pcs.find((c) => c !== pc && c.connection === 'online');
+  const other = onlinePcs().find((c) => c !== pc && c.connection === 'online');
   other.send({ type: 'activity', sessionId: sid, apps: [{ name: 'Fake', seconds: 99 }] });
   await until(async () => (await srv.db.one('SELECT COUNT(*) n FROM activity WHERE session_id = ?', [sid])).n >= 3);
   await wait(100);
@@ -1694,4 +1694,77 @@ test('security level: low/high reaches the PCs and is validated', async () => {
   await until(() => pc.server && pc.server.securityLevel === 'low');
   await admin('PUT', '/api/admin/settings', { securityLevel: 'high' });
   await until(() => pc.server.securityLevel === 'high');
+});
+
+const RED_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+const onlinePcs = () => pcs.filter((p) => p.connection === 'online');
+
+test('show: a synchronized image is pushed to every idle PC, served, then stopped', async () => {
+  const admin = await login('admin@library.org');
+  const up = await admin('POST', '/api/admin/show/media', { kind: 'image', mime: 'image/png', name: 't.png', data: RED_PNG });
+  assert.equal(up.status, 200, JSON.stringify(up.body));
+  const started = await admin('POST', '/api/admin/show/start', { mode: 'same', mediaId: up.body.id, loop: true, muted: false, countdownMs: 0 });
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  assert.ok(started.body.active && typeof started.body.startAt === 'number');
+  // Every connected PC receives the show in its state, with a clock offset for sync.
+  await until(() => onlinePcs().length && onlinePcs().every((p) => p.view().show && p.view().show.kind === 'image' && p.view().show.url.includes(up.body.id)));
+  for (const p of onlinePcs()) {
+    assert.equal(p.view().show.mode, 'same');
+    assert.equal(typeof p.view().show.startAt, 'number');
+    assert.equal(typeof p.view().clockOffset, 'number');
+  }
+  // The media is served to the PCs.
+  const file = await fetch(`${base}${up.body.url}`);
+  assert.equal(file.status, 200);
+  assert.match(file.headers.get('content-type'), /image\/png/);
+  // Stopping clears it on every PC.
+  assert.equal((await admin('POST', '/api/admin/show/stop', {})).status, 200);
+  await until(() => onlinePcs().every((p) => !p.view().show));
+});
+
+test('show: video-wall splits one picture across the PCs (distinct cells)', async () => {
+  const admin = await login('admin@library.org');
+  const live = onlinePcs();
+  assert.ok(live.length >= 2, 'need at least two online PCs');
+  // Place the online PCs on a fresh active map so the split is deterministic (each gets a cell).
+  const items = live.map((p, i) => ({ id: `n${i}`, type: 'pc', pcId: p.cfg.pcId, x: i, y: 0, rotation: 0 }));
+  const lay = await srv.library.createLayout('wall-test', { version: 1, width: 30, height: 20, grid: 0.5, background: null, items }, 'test');
+  await srv.library.activateLayout(lay.id, 'test');
+  const up = (await admin('POST', '/api/admin/show/media', { kind: 'image', mime: 'image/png', name: 'w.png', data: RED_PNG })).body;
+  const wall = await admin('POST', '/api/admin/show/start', { mode: 'wall', mediaId: up.id, countdownMs: 0 });
+  assert.equal(wall.status, 200, JSON.stringify(wall.body));
+  assert.ok(wall.body.wall && wall.body.wall.rows >= 1 && wall.body.wall.cols >= 1);
+  await until(() => live.every((p) => p.view().show && p.view().show.wall));
+  const cells = live.map((p) => `${p.view().show.wall.row},${p.view().show.wall.col}`);
+  assert.equal(new Set(cells).size, cells.length, 'every PC shows a different piece of the picture');
+  await admin('POST', '/api/admin/show/stop', {});
+  await until(() => onlinePcs().every((p) => !p.view().show));
+});
+
+test('show: manual mode gives each PC its own file; unassigned PCs go black', async () => {
+  const admin = await login('admin@library.org');
+  const live = onlinePcs();
+  assert.ok(live.length >= 2, 'need at least two online PCs');
+  const [p0, p1] = live;
+  const a = (await admin('POST', '/api/admin/show/media', { kind: 'image', mime: 'image/png', name: 'a.png', data: RED_PNG })).body;
+  const b = (await admin('POST', '/api/admin/show/media', { kind: 'image', mime: 'image/png', name: 'b.png', data: RED_PNG })).body;
+  const mapping = { [p0.cfg.pcId]: a.id }; // p1 is left unassigned on purpose
+  assert.equal((await admin('POST', '/api/admin/show/start', { mode: 'manual', mapping, countdownMs: 0 })).status, 200);
+  await until(() => p0.view().show && p1.view().show);
+  assert.match(p0.view().show.url, new RegExp(a.id));
+  assert.ok(p1.view().show.blank, 'an unassigned PC goes black');
+  // Re-start with both assigned: each plays its own file.
+  assert.equal((await admin('POST', '/api/admin/show/start', { mode: 'manual', mapping: { [p0.cfg.pcId]: a.id, [p1.cfg.pcId]: b.id }, countdownMs: 0 })).status, 200);
+  await until(() => p1.view().show && !p1.view().show.blank);
+  assert.match(p1.view().show.url, new RegExp(b.id));
+  await admin('POST', '/api/admin/show/stop', {});
+});
+
+test('show: a staff member without the "shows" permission is refused', async () => {
+  const outsider = await login('nobody-shows@gmail.com');
+  const a = await login('admin@library.org');
+  const up = (await a('POST', '/api/admin/show/media', { kind: 'image', mime: 'image/png', name: 'x.png', data: RED_PNG })).body;
+  const r = await outsider('POST', '/api/admin/show/start', { mode: 'same', mediaId: up.id });
+  assert.ok([401, 403].includes(r.status), `expected refusal, got ${r.status}`);
+  await a('POST', '/api/admin/show/stop', {});
 });

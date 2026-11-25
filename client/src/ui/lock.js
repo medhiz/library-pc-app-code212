@@ -23,6 +23,9 @@
 
   function render() {
     if (!view) return;
+    // A show only runs on an idle / locked PC – never over someone's session (no surprise audio).
+    const showOn = view.show && !view.session && view.state !== 'in_use' && view.state !== 'exam';
+    applyShow(showOn ? view.show : null, view.clockOffset || 0);
     clearInterval(examTick); examTick = null;
     $('trackNote').hidden = !view.tracking;
     $('pcNumber').textContent = view.pc.name || `#${view.pc.number}`;
@@ -60,6 +63,101 @@
       $('qrTitle').textContent = 'Scan to use this computer';
     }
     document.querySelectorAll('#keypad button').forEach((b) => { b.disabled = !ready || busy; });
+  }
+
+  // ------------------------------------------------------------ show mode (synchronized image / audio / video)
+  let curShowId = null;
+  let showTimer = null;
+  const clearShowTimer = () => { if (showTimer) { clearTimeout(showTimer); showTimer = null; } };
+
+  function stopShow() {
+    clearShowTimer();
+    curShowId = null;
+    const w = $('show'); if (!w) return;
+    w.hidden = true; w.className = '';
+    const v = $('showVid'); const a = $('showSnd');
+    try { v.pause(); v.onloadedmetadata = null; v.removeAttribute('src'); v.load(); } catch { /* ignore */ }
+    try { a.pause(); a.onloadedmetadata = null; a.removeAttribute('src'); a.load(); } catch { /* ignore */ }
+    $('showImg').removeAttribute('src'); $('showImg').style.cssText = '';
+    $('showVid').style.cssText = '';
+    $('showAudio').hidden = true; $('showWait').hidden = true;
+  }
+
+  function applyShow(sh, offset) {
+    if (!sh) { if (curShowId) stopShow(); return; }
+    if (sh.id === curShowId) return; // this show is already running
+    startShow(sh, offset || 0);
+  }
+
+  // Each screen is one window into the whole picture: size the media to the full wall and shift it to this cell.
+  function cropStyle(el, wall) {
+    if (!wall) { el.style.cssText = ''; return; }
+    el.style.position = 'absolute';
+    el.style.width = `${wall.cols * 100}%`;
+    el.style.height = `${wall.rows * 100}%`;
+    el.style.left = `${-wall.col * 100}%`;
+    el.style.top = `${-wall.row * 100}%`;
+    el.style.objectFit = 'cover';
+  }
+
+  function startShow(sh, offset) {
+    stopShow();
+    curShowId = sh.id;
+    const wrap = $('show');
+    wrap.hidden = false;
+    const startLocal = (sh.startAt || 0) - offset; // server time -> our clock
+    const wait = startLocal - Date.now();
+
+    if (sh.blank) { wrap.className = ''; return; } // this PC sits this one out: black screen
+
+    if (sh.kind === 'image') {
+      wrap.className = 'kind-image';
+      const img = $('showImg');
+      cropStyle(img, sh.wall);
+      img.style.visibility = wait > 0 ? 'hidden' : 'visible';
+      $('showWait').hidden = !(wait > 0);
+      img.src = sh.url;
+      if (wait > 0) showTimer = setTimeout(() => { $('showWait').hidden = true; img.style.visibility = 'visible'; }, Math.min(wait, 60000));
+      return;
+    }
+    if (sh.kind === 'video') {
+      wrap.className = 'kind-video';
+      const v = $('showVid');
+      cropStyle(v, sh.wall);
+      v.loop = !!sh.loop; v.muted = !!sh.muted; v.playsInline = true;
+      const begin = () => playMedia(v, startLocal, sh.loop);
+      v.onloadedmetadata = begin;
+      v.src = sh.url;
+      if (v.readyState >= 1) begin();
+      return;
+    }
+    if (sh.kind === 'audio') {
+      wrap.className = ''; $('showAudio').hidden = false;
+      const a = $('showSnd');
+      a.loop = !!sh.loop; a.muted = !!sh.muted;
+      const begin = () => playMedia(a, startLocal, sh.loop);
+      a.onloadedmetadata = begin;
+      a.src = sh.url;
+      if (a.readyState >= 1) begin();
+    }
+  }
+
+  // Start the clip at the right instant; a PC that joined late seeks to where the show already is.
+  function playMedia(el, startLocal, loop) {
+    clearShowTimer();
+    const go = () => {
+      const elapsed = (Date.now() - startLocal) / 1000;
+      const dur = el.duration || 0;
+      if (elapsed <= 0) { try { el.currentTime = 0; } catch { /* ignore */ } el.play().catch(() => {}); return; }
+      if (loop && dur > 0) { try { el.currentTime = elapsed % dur; } catch { /* ignore */ } }
+      else if (dur > 0 && elapsed >= dur) return; // one-shot show already finished
+      else { try { el.currentTime = elapsed; } catch { /* ignore */ } }
+      el.play().catch(() => {});
+    };
+    const wait = startLocal - Date.now();
+    $('showWait').hidden = !(wait > 0);
+    if (wait > 0) showTimer = setTimeout(() => { $('showWait').hidden = true; go(); }, Math.min(wait, 60000));
+    else { $('showWait').hidden = true; go(); }
   }
 
   /** New PC: QR code for staff, who tap its place on the map; the PC is locked meanwhile. */
@@ -186,6 +284,14 @@
     const mode = new URLSearchParams(location.search).get('demo') || 'free';
     const qr = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 29"><rect width="29" height="29" fill="#fff"/><path d="M1 1h7v7H1zM21 1h7v7h-7zM1 21h7v7H1z" fill="none" stroke="#000" stroke-width="1.6"/><path d="M3 3h3v3H3zM23 3h3v3h-3zM3 23h3v3H3zM11 2h2v2h-2zM14 5h2v3h-2zM10 10h3v2h-3zM15 11h4v2h-4zM20 14h3v3h-3zM11 15h2v4h-2zM16 17h3v2h-3zM22 20h3v2h-3zM13 22h4v2h-4zM19 24h2v3h-2zM24 24h3v3h-3z"/></svg>';
     const handlers = {};
+    // Demo show overlay: ?demo=show (image) | showwall (one cell of a 2×3 wall) | showaudio
+    let show = null;
+    if (mode.startsWith('show')) {
+      const sampleImg = 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800"><defs><linearGradient id="a" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4a3a9e"/><stop offset="1" stop-color="#d44fa8"/></linearGradient></defs><rect width="1200" height="800" fill="url(#a)"/><text x="600" y="430" font-family="Segoe UI,sans-serif" font-size="150" font-weight="800" fill="#fff" text-anchor="middle">code212</text></svg>');
+      show = { id: 'demo', mode: 'same', kind: 'image', url: sampleImg, startAt: Date.now() + 1500, loop: true, muted: false };
+      if (mode === 'showwall') show.wall = { rows: 2, cols: 3, row: 0, col: 1 };
+      if (mode === 'showaudio') { show.kind = 'audio'; show.url = ''; }
+    }
     setTimeout(() => handlers.state && handlers.state({
       phase: ['ending', 'preparing'].includes(mode) ? mode : 'ready',
       connection: mode === 'offline' ? 'offline' : 'online',
@@ -193,6 +299,7 @@
       closedMessage: 'Computers open at 09:00.',
       pc: { number: 47, name: 'PC 47' }, qrSvg: qr, lockMessage: 'Scan the QR code with your phone to get a computer.',
       disabledReason: 'Out of order – sorry!', reservationRemainingMs: 8 * 60_000 + 42_000,
+      show, clockOffset: 0,
     }), 50);
     return {
       on: (ch, cb) => { handlers[ch] = cb; },

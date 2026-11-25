@@ -14,6 +14,7 @@ const PERMISSIONS = {
   map: 'Edit the floor maps',
   remote: 'Live screen view and remote control',
   displays: 'TV screens',
+  shows: 'Run shows on the PCs (image / audio / video on every screen)',
   settings: 'Change the settings',
   patrons: "Patrons' daily limits and the waiting line",
   activity: 'See the apps and websites of sessions',

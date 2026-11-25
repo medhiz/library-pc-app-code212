@@ -483,3 +483,18 @@ label.exampc > span:nth-child(2) { font-weight: 600; margin-right: auto; }
 .applist li > span:first-child { width: 14px; text-align: center; color: var(--muted); }
 .applist li b { font-weight: 600; }
 .applist li .btn { margin-left: auto; }
+
+/* ---------------------------------------------------------------- Show tab */
+.no-shows [data-tab="show"], .no-shows #tab-show { display: none !important; }
+.livedot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #2fbf6b; margin-left: 6px; vertical-align: middle; animation: livepulse 1.4s ease-in-out infinite; }
+@keyframes livepulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+.filebtn { display: inline-block; cursor: pointer; padding: 9px 16px; border-radius: 10px; background: var(--accent); color: var(--accent-ink, #fff); font-weight: 600; font-size: 14px; }
+.filebtn:hover { background: var(--accent-strong, var(--accent)); }
+.showgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-top: 14px; }
+.showcard { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--surface); display: flex; flex-direction: column; }
+.showcard .thumb { height: 92px; background: #0b0a24 center/cover no-repeat; display: flex; align-items: center; justify-content: center; color: #9b8cff; font-size: 30px; }
+.showcard .meta { padding: 8px 10px; font-size: 12.5px; }
+.showcard .meta b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.showcard .meta span { color: var(--muted); }
+.showcard .del { margin: 0 10px 10px; }
+#showManualTable td select { max-width: 320px; }

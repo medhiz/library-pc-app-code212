@@ -295,6 +295,19 @@ const SCHEMA = `
   -- Apps the PC reports in the guest account (for the dashboard's uninstall list).
   ALTER TABLE pcs ADD COLUMN IF NOT EXISTS apps TEXT;
   ALTER TABLE pcs ADD COLUMN IF NOT EXISTS apps_at BIGINT;
+
+  -- Show mode: images / audio / video a super admin pushes to every PC at once (a synchronized show),
+  -- same on all, split across the room (video wall) or one file per PC. Stored base64 like plan images.
+  CREATE TABLE IF NOT EXISTS show_media (
+    id         TEXT PRIMARY KEY,
+    kind       TEXT NOT NULL,                     -- image | audio | video
+    mime       TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    bytes      BIGINT NOT NULL,
+    data       TEXT NOT NULL,                     -- base64
+    created_at BIGINT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS show_media_created ON show_media(created_at);
 `;
 
 function toPg(sql) {

@@ -21,6 +21,7 @@
       <button role="tab" data-tab="history">Sessions</button>
       <button role="tab" data-tab="users">Patrons</button>
       <button role="tab" data-tab="displays">TV screens</button>
+      <button role="tab" data-tab="show">Show</button>
       <button role="tab" data-tab="settings">Settings</button>
       <button role="tab" data-tab="pcs">PCs<span class="badge" id="pendingBadge" hidden></span></button>
       <button role="tab" data-tab="audit">Activity</button>
@@ -245,6 +246,49 @@
         <button class="btn">Save</button>
         <span class="saved" id="dispSaved" hidden>Saved ✓</span>
       </form>
+    </section>
+
+    <!-- SHOW -->
+    <section id="tab-show" class="tab" hidden>
+      <div class="panel" id="showStatus" hidden>
+        <h2>Show running <span class="livedot"></span></h2>
+        <p class="muted" id="showStatusText"></p>
+        <button class="btn danger" id="showStop" type="button">Stop the show</button>
+      </div>
+
+      <form class="panel form" id="showForm">
+        <h2>Start a show</h2>
+        <p class="muted">Play the same image, audio or video on every idle computer at once — or split one picture across the whole room. All screens start together. Computers in use are not touched.</p>
+        <div class="row">
+          <label>What to play<select name="mode" id="showMode">
+            <option value="same">Same on every computer</option>
+            <option value="wall">Split one picture across the room (video wall)</option>
+            <option value="manual">A different file per computer</option>
+          </select></label>
+          <label id="showPickWrap">File<select name="mediaId" id="showPick"></select></label>
+        </div>
+        <div class="row">
+          <label class="check"><input type="checkbox" name="loop" id="showLoop" checked> Loop</label>
+          <label class="check"><input type="checkbox" name="muted" id="showMuted"> Mute sound</label>
+          <label>Start in (seconds)<input type="number" name="countdown" id="showCountdown" min="0" max="30" value="3"></label>
+        </div>
+        <div id="showManual" hidden>
+          <h3>One file per computer</h3>
+          <p class="muted small">Leave a computer on “— black —” to keep its screen dark during the show.</p>
+          <div class="tablewrap"><table id="showManualTable"><thead><tr><th>Computer</th><th>Plays</th></tr></thead><tbody></tbody></table></div>
+        </div>
+        <p class="muted small" id="showWallHint" hidden>The room grid is read from the active floor map. Place the computers on the <a href="#" data-goto="map">Map</a> for a clean split; otherwise they are tiled by number.</p>
+        <button class="btn" id="showStart" type="button">Start the show</button>
+      </form>
+
+      <div class="panel">
+        <h2>Media</h2>
+        <p class="muted">Upload the images, audio and videos you want to show. Images up to 12 MB, audio 20 MB, video 64 MB.</p>
+        <label class="filebtn">Add media<input type="file" id="showUpload" accept="image/*,audio/*,video/*" multiple hidden></label>
+        <span class="muted small" id="showUpStatus"></span>
+        <div class="showgrid" id="showMediaGrid"></div>
+        <p class="empty" id="showMediaEmpty" hidden>No media yet. Add an image, audio or video above.</p>
+      </div>
     </section>
 
     <!-- SETTINGS -->
@@ -481,6 +525,7 @@
   <script src="admin.js"></script>
   <script src="map-editor.js"></script>
   <script src="displays.js"></script>
+  <script src="show.js"></script>
   <script src="remote-viewer.js"></script>
 </body>
 </html>

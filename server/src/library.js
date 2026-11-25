@@ -370,6 +370,7 @@ class Library extends EventEmitter {
       update: (s.autoUpdate && this.latestInstaller) ? this.latestInstaller : null, // { version, url, sha256 } – the PC updates itself when free
       devices: this.deviceWatchList(st.pc), // the library's own peripherals this PC must watch
       serverTime: t,
+      show: this.showFor(id), // a synchronized image / audio / video show, or null
       qrUrl: null,
       session: null,
       reservation: null,
@@ -1464,5 +1465,6 @@ require('./library-accounts')(Library, AppError);
 require('./library-staff')(Library, AppError);
 require('./library-exams')(Library, AppError);
 require('./library-apps')(Library, AppError);
+require('./library-show')(Library, AppError);
 
 module.exports = { Library, AppError, DEFAULT_SETTINGS, sha256 };

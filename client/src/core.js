@@ -124,6 +124,8 @@ class PcClient extends EventEmitter {
         this.connection = 'online';
         this.fatal = null;
         this.server = msg;
+        // Offset between the server clock and ours (LAN latency is small): used to start shows together.
+        if (typeof msg.serverTime === 'number') this.clockOffset = msg.serverTime - Date.now();
         if (Array.isArray(msg.warnMinutes)) this.warnMinutes = msg.warnMinutes;
         // A session we already ended locally (time up / patron ended) may still show as
         // in_use for a few seconds until the server catches up – never resurrect it.
@@ -320,6 +322,8 @@ class PcClient extends EventEmitter {
       qrSvg: s && this.connection === 'online' ? s.qrSvg || null : null,
       reservationRemainingMs: s && s.reservation ? s.reservation.arriveByRemainingMs : null,
       exam: s ? s.exam || null : null, // online exam: held PC (keypad for the exam code) or an open exam
+      show: s && this.connection === 'online' ? s.show || null : null, // synchronized image / audio / video show
+      clockOffset: this.clockOffset || 0, // serverTime - localTime, so the lock screen starts the show on time
       session: this.session ? { id: this.session.id, displayName: this.session.displayName, remainingMs: this.remainingMs(), extend: this.session.extend || null } : null,
     };
   }
