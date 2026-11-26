@@ -40,6 +40,7 @@
     if (view.fatal) return setMessage('This computer is not available', view.fatal, { danger: true });
     if (view.state === 'setup') return renderSetup();
     if (view.state === 'closed') return setMessage('The library is closed', view.closedMessage || 'Computers are closed for today.');
+    $('resetBtn').hidden = !(view.state === 'disabled' || /revoked/i.test(view.fatal || ''));
     if (view.state === 'disabled') return setMessage('Out of service', view.disabledReason || 'Please use another computer.', { danger: true });
     if (view.connection !== 'online') return setMessage('Connecting…', 'This computer cannot reach the library server right now. If this lasts, please ask staff.', { spinner: true });
     // Online exam: this PC is reserved. Candidates type the shared exam code to begin (open exam is shown by the exam window).
@@ -260,11 +261,21 @@
     $('staffPw').focus();
   }
   lpc.on('staff', openStaff);
-  $('staffBtn').onclick = openStaff;
+  // Out-of-service PC: staff can send it back to setup like a new PC (needs the staff password or the admin code).
+  let resetMode = false;
+  $('staffBtn').onclick = () => { resetMode = false; openStaff(); };
+  $('resetBtn').onclick = () => { resetMode = true; openStaff(); $('staffErr').textContent = 'Enter the staff password to ask for setup again.'; };
   $('staffCancel').onclick = () => $('staff').close();
   $('staffForm').onsubmit = async (e) => {
     e.preventDefault();
     $('staffErr').textContent = 'Checking…';
+    if (resetMode) {
+      const r2 = lpc.resetSetup ? await lpc.resetSetup($('staffPw').value) : { ok: false, error: 'Not available here.' };
+      $('staffPw').value = '';
+      if (r2 && r2.ok) { resetMode = false; $('staff').close(); $('staffErr').textContent = ''; }
+      else { $('staffErr').textContent = (r2 && r2.error) || 'Wrong password.'; }
+      return;
+    }
     const r = await lpc.staffUnlock($('staffPw').value, Number($('staffMin').value));
     $('staffPw').value = '';
     if (r && r.uninstall) $('staffErr').textContent = 'Removing Library PC from this computer…';

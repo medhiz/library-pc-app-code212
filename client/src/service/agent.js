@@ -229,6 +229,8 @@ class Agent extends EventEmitter {
         return this.staffUnlock(msg.password, msg.minutes);
       case 'admin_switch':
         return this.requestAdminSwitch(msg.password);
+      case 'reset_setup':
+        return this.resetToSetup(msg.password);
       case 'guest_start':
         return this.startGuestSession(msg.name);
       case 'end_maintenance':
@@ -549,6 +551,18 @@ class Agent extends EventEmitter {
     await this.boot.setAutoLogon(false);
     this.log.info(`[admin-switch] admin account requested (${by}): auto-sign-in off, logging the guest off`);
     if (s && s.id >= 0) await this.win.logoff(s.id).catch((e) => this.log.warn('[admin-switch] logoff', e.message));
+    return { ok: true };
+  }
+
+  /** Out-of-service PC: staff ask it to start over as a new PC. Needs the staff password or the admin code. */
+  async resetToSetup(password) {
+    const ok = this.isAdminCode(password) || (this.cfg.staffPasswordHash && verifyPassword(String(password || ''), this.cfg.staffPasswordHash));
+    if (!ok) { this.limiter.fail(); return { ok: false, error: 'Wrong password.' }; }
+    this.limiter.success();
+    if (this.cfg.devMode || !this.serviceMode || !this.boot || !this.boot.resetEnrollment) { this.log.info('[setup] test mode: would forget the key and register again'); return { ok: true, simulated: true }; }
+    await this.boot.resetEnrollment();
+    this.log.info('[setup] key forgotten: restarting to register as a new PC');
+    setTimeout(() => process.exit(0), 500); // the service host starts the agent again, which registers the PC
     return { ok: true };
   }
 

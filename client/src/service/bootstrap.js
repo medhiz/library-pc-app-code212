@@ -321,7 +321,17 @@ function createBootstrap({ run = defaultRun, post = postJson, log = console, dat
     return r.ok;
   }
 
-  return { apply, deploySettings, applyPatronPolicies, ensurePatronSignIn, clearPatronPassword, setAutoLogon, setUninstallLock };
+  /** Forget this PC's key and request, so on the next start it registers again like a new PC (waits for staff approval). */
+  async function resetEnrollment() {
+    const f = path.join(dataDir, 'secrets.json');
+    const secrets = readJson(f) || {};
+    for (const k of ['deviceToken', 'requestToken', 'requestRejectedAt', 'setup']) delete secrets[k];
+    await writeSecrets(secrets);
+    log.warn('[bootstrap] key forgotten: this PC asks staff to set it up again');
+    return true;
+  }
+
+  return { apply, deploySettings, applyPatronPolicies, ensurePatronSignIn, clearPatronPassword, setAutoLogon, setUninstallLock, resetEnrollment };
 }
 
 // Always, at any security level: patrons can't install apps from the Microsoft Store (they are non-admins, so

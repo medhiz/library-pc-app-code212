@@ -198,3 +198,14 @@ test('uninstall lock: the Windows uninstall button is disabled only once the PC 
   const offCall = w.calls.reverse().find(([f, a]) => f === 'powershell.exe' && /NoRemove/.test(a.join(' ')));
   assert.match(offCall[1].join(' '), /NoRemove .*-Value 0/);
 });
+
+test('out-of-service PC asked to set up again: its old key is forgotten', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lpc-boot-'));
+  fs.writeFileSync(path.join(dataDir, 'secrets.json'), JSON.stringify({ deviceToken: 'lpc_old', staffPasswordHash: 'keep' }));
+  const w = fakeWindows();
+  const boot = createBootstrap({ run: w.run, log: quiet, dataDir });
+  await boot.resetEnrollment();
+  const left = JSON.parse(fs.readFileSync(path.join(dataDir, 'secrets.json'), 'utf8'));
+  assert.equal(left.deviceToken, undefined);
+  assert.equal(left.staffPasswordHash, 'keep', 'other settings are kept');
+});

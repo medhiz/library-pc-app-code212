@@ -379,6 +379,7 @@ ipcMain.handle('extend-session', async () => {
 });
 ipcMain.handle('staff-unlock', (_e, password, minutes) => link.request('staff_unlock', { password: String(password || ''), minutes: Number(minutes) || 30 }));
 ipcMain.handle('admin-switch', (_e, password) => link.request('admin_switch', { password: String(password || '') }));
+ipcMain.handle('reset-setup', (_e, password) => link.request('reset_setup', { password: String(password || '') }));
 ipcMain.handle('guest-start', (_e, name) => link.request('guest_start', { name: String(name || '') }));
 ipcMain.handle('end-maintenance', () => link.request('end_maintenance'));
 ipcMain.handle('dismiss-notice', () => { if (noticeWin) noticeWin.hide(); return true; });
