@@ -663,7 +663,7 @@
       if (name === null) return;
       act(async () => { await api('PATCH', `/api/admin/sessions/${rn.dataset.rename}`, { label: name }); loadHistory(); }, 'Session renamed');
     } else if (del) {
-      if (!(await ask('Delete this session from the history?', 'Delete'))) return;
+      if (!(await confirmBox('Delete this session from the history? It cannot be undone.', 'Delete'))) return;
       act(async () => { await api('DELETE', `/api/admin/sessions/${del.dataset.delsess}`); loadHistory(); }, 'Session deleted');
     }
   };
