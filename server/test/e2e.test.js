@@ -215,7 +215,7 @@ test('walk-up: scanning a free PC without a reservation books and unlocks it', a
   // Staff message reaches the PC.
   const admin = await login('admin@library.org');
   await admin('POST', `/api/admin/pcs/${pc.cfg.pcId}/message`, { text: 'Closing soon' });
-  await until(() => pc.events.some(([e, x]) => e === 'message' && x === 'Closing soon'));
+  await until(() => pc.events.some(([e, x]) => e === 'message' && x.text === 'Closing soon'));
   // Admin ends it.
   await admin('POST', `/api/admin/pcs/${pc.cfg.pcId}/end`);
   await until(() => !pc.session);
@@ -580,7 +580,7 @@ test('dashboard remote actions: lock, restart, and bulk actions on selected PCs'
   assert.equal((await admin('POST', '/api/admin/pcs/PC-002/restart')).status, 409);
   // Bulk: message to selected PCs; offline ones are reported, not fatal.
   const msgs = [];
-  for (const p of pcs) p.on('message', (t) => msgs.push([p.cfg.pcId, t]));
+  for (const p of pcs) p.on('message', (t) => msgs.push([p.cfg.pcId, t.text]));
   const b = await admin('POST', '/api/admin/bulk', { action: 'message', pcIds: ['PC-003', 'PC-004', 'PC-002'], text: 'Closing in 10 minutes' });
   assert.equal(b.body.ok, 2);
   assert.equal(b.body.failed[0].pcId, 'PC-002');
@@ -1846,4 +1846,17 @@ test('one-click installer: the generated script has this server address, the ins
   // Nothing is offered when the installer is missing.
   fs.rmSync(path.join(dir, 'LibraryPC-1.30.0.msi'));
   assert.equal((await fetch(`${base}/install/setup.cmd`)).status, 404);
+});
+
+test('message to a PC: the chosen time reaches the PC and is kept in the log', async () => {
+  const admin = await login('admin@library.org');
+  const pc = onlinePcs()[0];
+  const got = [];
+  pc.on('message', (m) => got.push(m));
+  const r = await admin('POST', `/api/admin/pcs/${pc.cfg.pcId}/message`, { text: 'Please save your work', seconds: 90 });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  await until(() => got.some((m) => m.text === 'Please save your work'));
+  assert.equal(got.find((m) => m.text === 'Please save your work').seconds, 90);
+  const log = await admin('GET', '/api/admin/audit');
+  assert.ok(JSON.stringify(log.body).includes('90 s'), 'the message and its time are in the activity log');
 });

@@ -459,8 +459,9 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
   admin.delete('/enrollment-codes/:id', h(async (req, res) => { await library.revokeEnrollmentCode(Number(req.params.id), actor(req)); res.json({ ok: true }); }));
   admin.post('/pcs/:id/message', h(async (req, res) => {
     await library.mustPc(req.params.id);
-    const ok = realtime.sendMessage(req.params.id, String(req.body.text || '').trim());
-    await library.audit(actor(req), 'pc.message', `${req.params.id}: ${req.body.text}`);
+    const seconds = Math.min(3600, Math.max(5, Number(req.body.seconds) || 60));
+    const ok = realtime.sendMessage(req.params.id, String(req.body.text || '').trim(), seconds);
+    await library.audit(actor(req), 'pc.message', `${req.params.id} (${seconds} s): ${req.body.text}`);
     res.json({ ok });
   }));
   admin.post('/pcs/:id/start', h(async (req, res) => { await library.staffStartSession(req.params.id, req.body.minutes, req.body.label, actor(req)); res.json({ ok: true }); }));
@@ -511,7 +512,8 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
     const text = String(req.body.text || '').trim();
     if (!text) throw new AppError('bad_request', 'Message is empty');
     let n = 0;
-    for (const pc of await library.listPcs()) if (realtime.sendMessage(pc.id, text)) n++;
+    const seconds = Math.min(3600, Math.max(5, Number(req.body.seconds) || 60));
+    for (const pc of await library.listPcs()) if (realtime.sendMessage(pc.id, text, seconds)) n++;
     await library.audit(actor(req), 'pc.broadcast', text);
     res.json({ sent: n });
   }));
@@ -525,7 +527,7 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
 
   // One action on many PCs (selected on the floor map, or all). Each PC reports its own result.
   const BULK = {
-    message: async (id, b) => { const ok = realtime.sendMessage(id, String(b.text || '').trim()); if (!ok) throw new AppError('pc_offline', 'offline'); },
+    message: async (id, b) => { const ok = realtime.sendMessage(id, String(b.text || '').trim(), Math.min(3600, Math.max(5, Number(b.seconds) || 60))); if (!ok) throw new AppError('pc_offline', 'offline'); },
     lock: (id, b, who) => library.lockPc(id, who),
     restart: (id, b, who) => library.restartPc(id, who),
     wake: (id, b, who) => library.wakePc(id, who),

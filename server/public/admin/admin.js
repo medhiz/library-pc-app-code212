@@ -278,8 +278,8 @@
     const payload = { action, pcIds };
     const label = `${n} PC${n > 1 ? 's' : ''}`;
     if (action === 'message') {
-      const r = await ask(`Message to ${label}`, [{ name: 'text', label: 'Shown on the PC screens', type: 'textarea' }], 'Send');
-      if (!r || !r.text.trim()) return; payload.text = r.text;
+      const r = await ask(`Message to ${label}`, [{ name: 'text', label: 'Shown on the PC screens', type: 'textarea' }, { name: 'seconds', label: 'How long it stays on the screen (seconds)', type: 'number', value: 60, min: 5 }], 'Send');
+      if (!r || !r.text.trim()) return; payload.text = r.text; payload.seconds = Number(r.seconds) || 60;
     } else if (action === 'maintenance') {
       const r = await ask(`Unlock ${label} for staff`, [{ type: 'note', label: 'Maintenance mode. PCs with a running session are skipped.' }, { name: 'minutes', label: 'Minutes', type: 'number', value: 30, min: 5 }], 'Unlock');
       if (!r) return; payload.minutes = Number(r.minutes);
@@ -330,8 +330,8 @@
   setInterval(() => { const el = $('#dCountdown'); const p = openPc && snap?.pcs.find((x) => x.id === openPc); if (el && p?.session) el.textContent = mmss(remaining(p)); }, 1000);
 
   $('#broadcastBtn').onclick = async () => {
-    const r = await ask('Message all PCs', [{ name: 'text', label: 'Shown on every PC screen', type: 'textarea', value: 'The library closes in 15 minutes. Please save your work.' }], 'Send');
-    if (r && r.text.trim()) act(async () => { const x = await api('POST', '/api/admin/broadcast', { text: r.text }); toast(`Sent to ${x.sent} PCs`); });
+    const r = await ask('Message all PCs', [{ name: 'text', label: 'Shown on every PC screen', type: 'textarea', value: 'The library closes in 15 minutes. Please save your work.' }, { name: 'seconds', label: 'How long it stays on the screen (seconds)', type: 'number', value: 60, min: 5 }], 'Send');
+    if (r && r.text.trim()) act(async () => { const x = await api('POST', '/api/admin/broadcast', { text: r.text, seconds: Number(r.seconds) || 60 }); toast(`Sent to ${x.sent} PCs`); });
   };
 
   // ------------------------------------------------------------ drawer
@@ -600,8 +600,8 @@
         return;
       }
       case 'message': {
-        const r = await ask(`Message to PC #${p.number}`, [{ name: 'text', label: 'Shown on the PC screen', type: 'textarea' }], 'Send');
-        if (r && r.text.trim()) act(async () => { const x = await api('POST', `${base}/message`, { text: r.text }); toast(x.ok ? 'Message sent' : 'PC is offline', !x.ok); });
+        const r = await ask(`Message to PC #${p.number}`, [{ name: 'text', label: 'Shown on the PC screen', type: 'textarea' }, { name: 'seconds', label: 'How long it stays on the screen (seconds)', type: 'number', value: 60, min: 5 }], 'Send');
+        if (r && r.text.trim()) act(async () => { const x = await api('POST', `${base}/message`, { text: r.text, seconds: Number(r.seconds) || 60 }); toast(x.ok ? 'Message sent' : 'PC is offline', !x.ok); });
         return;
       }
       case 'disable': {

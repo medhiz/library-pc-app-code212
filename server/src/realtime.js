@@ -398,10 +398,10 @@ function createRealtime({ server, library, config, auth, isSecure }) {
   intervals.push(setInterval(broadcastTv, 30_000)); // minutes-left refresh
 
   return {
-    sendMessage(pcId, text) {
+    sendMessage(pcId, text, seconds = 60) {
       const ws = pcSockets.get(pcId);
       if (!ws) return false;
-      send(ws, { type: 'message', text: String(text).slice(0, 500) });
+      send(ws, { type: 'message', text: String(text).slice(0, 500), seconds: Math.min(3600, Math.max(5, Number(seconds) || 60)) });
       return true;
     },
     isConnected: (pcId) => pcSockets.has(pcId),

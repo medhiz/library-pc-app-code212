@@ -65,7 +65,7 @@ class Agent extends EventEmitter {
     c.on('session-start', (s) => { this.sessionInfo = { id: s.id, startedAt: this.now() }; });
     c.on('session-end', (e) => this.endFlow(e.reason, e));
     c.on('warning', (m) => this.sendUi({ type: 'notice', ...this.warningNotice(m) }));
-    c.on('message', (text) => this.sendUi({ type: 'notice', title: 'Message from library staff', text, level: 'info' }));
+    c.on('message', (m) => this.onStaffMessage(m));
     c.on('maintenance', (m) => this.startMaintenance(m.until, m.by, false, m.install));
     c.on('maintenance-end', () => this.endMaintenance('staff (remote)', false));
     c.on('command', (cmd) => this.runCommand(cmd));
@@ -686,6 +686,20 @@ class Agent extends EventEmitter {
         if ($k -and $k.PSChildName -match '^\\{.+\\}$') { Start-Process msiexec.exe -ArgumentList '/x', $k.PSChildName, '/qn', '/norestart' -Wait }`;
       require('child_process').spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ps], { windowsHide: true, detached: true, stdio: 'ignore' }).unref();
     })();
+  }
+
+  /** A message from staff: shown on the lock screen for the chosen time, and on the admin desktop if one is signed in. */
+  onStaffMessage({ text, seconds }) {
+    this.sendUi({ type: 'notice', title: 'Message from library staff', text, level: 'info', autoCloseMs: seconds * 1000 });
+    if (!this.serviceMode || this.cfg.devMode || process.platform !== 'win32') return;
+    // The admin account sees it too: Windows' own msg tool shows it on that session's desktop for the same time.
+    this.win.consoleSession().then((s) => {
+      if (s && s.id >= 0 && s.user && !this.isPatron(s)) {
+        require('child_process').execFile('msg.exe', [String(s.id), `/TIME:${seconds}`, `Message from library staff: ${text}`], { windowsHide: true }, (e) => {
+          if (e) this.log.warn('[message] could not show it on the admin desktop', e.message);
+        });
+      }
+    }).catch(() => {});
   }
 
   startMaintenance(until, by, report, install = false) {
