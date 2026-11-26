@@ -439,7 +439,7 @@
       <button class="btn secondary small" data-a="token">New device token…</button>
       ${p.enrolled ? '<button class="btn danger small" data-a="revoke">Revoke token</button>' : ''}
       <button class="btn danger small" data-a="delete">Remove PC</button>
-      ${isSuper() ? `<button class="btn danger small" data-a="uninstall" ${p.online ? '' : 'disabled title="The PC is offline. Use the uninstall code at the PC instead."'}>Uninstall Library PC…</button>` : ''}</div>`;
+      </div>`;
     $('#dBody').innerHTML = html;
   }
   const ROLE = { guest: ['Guest', 'free', 'no password'], admin: ['Admin', 'in_use', ''], other: ['Not allowed', 'ending', 'not the guest or admin account'], builtin: ['Built-in', 'offline', 'disabled'] };
