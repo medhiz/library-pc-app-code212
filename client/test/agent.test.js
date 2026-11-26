@@ -566,3 +566,17 @@ test('removing the app reports an uninstall attempt to the server', () => {
   agent.uninstallSelf('uninstall code at the PC');
   assert.ok(agent.client.sent.some((m) => m.type === 'uninstall_attempt' && /uninstall code/.test(m.by)));
 });
+
+test('the app ends a guest session: the guest signs back in by itself, then the setting goes back to the account list', { skip: process.platform !== 'win32' }, async () => {
+  const { agent, win } = makeAgent();
+  const calls = [];
+  agent.boot = { setAutoLogon: async (on) => { calls.push(['auto', on]); return true; }, setForceAutoLogon: async (on) => { calls.push(['force', on]); return true; } };
+  agent.patronSession = 1;
+  await agent.endFlow('time up');
+  assert.deepEqual(calls.slice(0, 2), [['auto', true], ['force', true]], 'the guest is signed back in after the log-off');
+  assert.deepEqual(win.logoffs, [1]);
+  // The guest signs in again: switch the automatic sign-in off so the next sign-out shows the account list.
+  win.current = { id: 2, user: 'Patron' };
+  await agent.supervise();
+  assert.deepEqual(calls.slice(2), [['force', false], ['auto', false]]);
+});

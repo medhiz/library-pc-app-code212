@@ -129,6 +129,12 @@ class Agent extends EventEmitter {
       if (this.patronSession !== s.id) {
         // A patron just signed in (automatic sign-in after boot or after the last session's log-off).
         this.patronSession = s.id;
+        if (this.autoReturnToGuest && this.boot && this.boot.setForceAutoLogon) {
+          // The guest is back: stop the automatic sign-in so the next sign-out shows the account list again.
+          this.autoReturnToGuest = false;
+          await this.boot.setForceAutoLogon(false).catch(() => {});
+          await this.boot.setAutoLogon(false).catch(() => {});
+        }
         this.phase = 'preparing';
         this.pushView();
         this.ensureUi(s.id);
@@ -328,6 +334,12 @@ class Agent extends EventEmitter {
         } else {
           const sid = this.patronSession;
           if (sid !== null) {
+            // No automatic sign-in normally. After the app ends a session, sign the guest straight back in so the lock screen returns.
+            if (this.boot && this.boot.setAutoLogon && this.boot.setForceAutoLogon) {
+              await this.boot.setAutoLogon(true).catch(() => {});
+              await this.boot.setForceAutoLogon(true).catch(() => {});
+              this.autoReturnToGuest = true;
+            }
             await this.win.logoff(sid);
             // Wait until the session is gone (the automatic sign-in will start a fresh one).
             const t0 = this.now();

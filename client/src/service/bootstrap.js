@@ -294,6 +294,13 @@ function createBootstrap({ run = defaultRun, post = postJson, log = console, dat
   }
 
   /** Turn the guest auto-sign-in on or off (used when staff switch to the admin account at the PC). */
+  /** Sign the guest back in automatically after the app ends a session (on), or leave the account list (off). */
+  async function setForceAutoLogon(on) {
+    const r = await run('reg.exe', ['add', WINLOGON, '/v', 'ForceAutoLogon', '/t', 'REG_SZ', '/d', on ? '1' : '0', '/f']);
+    if (!r.ok) log.warn(`[autologon] could not set ForceAutoLogon ${on ? 'on' : 'off'}: ${r.stderr.trim()}`);
+    return r.ok;
+  }
+
   async function setAutoLogon(on) {
     const r = await run('reg.exe', ['add', WINLOGON, '/v', 'AutoAdminLogon', '/t', 'REG_SZ', '/d', on ? '1' : '0', '/f']);
     if (!r.ok) log.warn(`[autologon] could not set to ${on ? 'on' : 'off'}: ${r.stderr.trim()}`);
@@ -331,7 +338,7 @@ function createBootstrap({ run = defaultRun, post = postJson, log = console, dat
     return true;
   }
 
-  return { apply, deploySettings, applyPatronPolicies, ensurePatronSignIn, clearPatronPassword, setAutoLogon, setUninstallLock, resetEnrollment };
+  return { apply, deploySettings, applyPatronPolicies, ensurePatronSignIn, clearPatronPassword, setAutoLogon, setForceAutoLogon, setUninstallLock, resetEnrollment };
 }
 
 // Always, at any security level: patrons can't install apps from the Microsoft Store (they are non-admins, so
