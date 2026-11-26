@@ -437,7 +437,6 @@
       ${p.disabled ? '<button class="btn secondary small" data-a="enable">Put back in service</button>' : '<button class="btn secondary small" data-a="disable">Out of service…</button>'}
       <button class="btn secondary small" data-a="rename">Rename / location</button>
       <button class="btn secondary small" data-a="token">New device token…</button>
-      ${p.enrolled ? '<button class="btn danger small" data-a="revoke">Revoke token</button>' : ''}
       <button class="btn danger small" data-a="delete">Remove PC</button>
       </div>`;
     $('#dBody').innerHTML = html;
@@ -1059,10 +1058,37 @@
   };
 
   // ------------------------------------------------------------ audit
+  let auditRows = [];
+  // Action groups for the filter: the part before the first dot (pc.enable -> "pc").
+  const AUDIT_GROUP = { pc: 'PCs', queue: 'Queue', session: 'Sessions', user: 'Patrons', patron: 'Patrons', staff: 'Staff', settings: 'Settings', report: 'Reports', exam: 'Exams', app: 'Apps', bulk: 'Bulk actions', remote: 'Remote view', account: 'Accounts' };
+  const auditGroup = (action) => String(action || '').split('.')[0];
   async function loadAudit() {
-    const rows = await api('GET', '/api/admin/audit?limit=300').catch(() => []);
-    $('#atable tbody').innerHTML = rows.map((a) => `<tr><td>${dt(a.ts)}</td><td>${esc(a.actor)}</td><td>${esc(a.action)}</td><td class="wrap">${esc(a.detail)}</td></tr>`).join('');
+    auditRows = await api('GET', '/api/admin/audit?limit=1000').catch(() => []);
+    const keep = (sel, values, label) => {
+      const el = $(sel), cur = el.value;
+      el.innerHTML = `<option value="">${label}</option>` + values.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('');
+      if (values.some(([v]) => v === cur)) el.value = cur;
+    };
+    const groups = [...new Set(auditRows.map((a) => auditGroup(a.action)))].sort();
+    keep('#aType', groups.map((g) => [g, AUDIT_GROUP[g] ? `${AUDIT_GROUP[g]} (${g}.…)` : `${g}.…`]), 'All actions');
+    keep('#aWho', [...new Set(auditRows.map((a) => a.actor))].sort().map((w) => [w, w]), 'Everyone');
+    renderAudit();
   }
+  function renderAudit() {
+    const q = $('#aSearch').value.trim().toLowerCase();
+    const type = $('#aType').value, who = $('#aWho').value;
+    const from = $('#aFrom').value ? new Date($('#aFrom').value + 'T00:00:00').getTime() : null;
+    const to = $('#aTo').value ? new Date($('#aTo').value + 'T23:59:59.999').getTime() : null;
+    const rows = auditRows.filter((a) =>
+      (!type || auditGroup(a.action) === type) && (!who || a.actor === who) &&
+      (from === null || Number(a.ts) >= from) && (to === null || Number(a.ts) <= to) &&
+      (!q || `${a.actor} ${a.action} ${a.detail}`.toLowerCase().includes(q)));
+    $('#atable tbody').innerHTML = rows.map((a) => `<tr><td>${dt(a.ts)}</td><td>${esc(a.actor)}</td><td>${esc(a.action)}</td><td class="wrap">${esc(a.detail)}</td></tr>`).join('')
+      || '<tr><td colspan="4" class="muted">Nothing matches these filters.</td></tr>';
+    $('#aCount').textContent = rows.length === auditRows.length ? `${rows.length} entries` : `${rows.length} of ${auditRows.length} entries`;
+  }
+  ['#aSearch', '#aType', '#aWho', '#aFrom', '#aTo'].forEach((sel) => $(sel)?.addEventListener('input', renderAudit));
+  $('#aClear')?.addEventListener('click', () => { ['#aSearch', '#aType', '#aWho', '#aFrom', '#aTo'].forEach((sel) => { $(sel).value = ''; }); renderAudit(); });
 
   // ------------------------------------------------------------ shared with map-editor.js
   function publishSnap() {
@@ -1182,13 +1208,8 @@
       <div class="actions"><button class="btn small">Save</button><button type="button" class="btn danger small" data-remove="${esc(s.email)}">Remove</button></div>
     </form>`).join('');
     $('#staffList').innerHTML = fixed + (rows || '<p class="muted">No other staff yet. Add a Google account above.</p>');
-    try { const u = await api('GET', '/api/admin/uninstall-code'); $('#uninstallCode').value = u.code || ''; } catch { /* keep */ }
     try { const a = await api('GET', '/api/admin/access-codes'); $('#guestCode').value = a.guest || ''; $('#adminCode').value = a.admin || ''; } catch { /* keep */ }
   }
-  $('#uninstallForm').onsubmit = (e) => {
-    e.preventDefault();
-    act(async () => { await api('PUT', '/api/admin/uninstall-code', { code: $('#uninstallCode').value }); }, 'Uninstall code saved');
-  };
   $('#guestCodeForm').onsubmit = (e) => {
     e.preventDefault();
     act(async () => { await api('PUT', '/api/admin/access-codes/guest', { code: $('#guestCode').value }); }, 'Guest code saved');
