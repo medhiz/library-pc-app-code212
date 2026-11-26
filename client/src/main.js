@@ -231,6 +231,8 @@ function lock() {
   if (timerWin) timerWin.hide();
   for (const w of lockWins) {
     if (!w.isVisible()) w.show();
+    // Windows often ignores fullscreen set on a hidden window, so ask for it again once it is shown.
+    if (!w.isFullScreen() && !w.isDestroyed()) w.setFullScreen(true);
     if (!cfg.devMode) { w.setAlwaysOnTop(true, 'screen-saver'); w.setKiosk(w === lockWins[0]); }
   }
   if (lockWins[0]) lockWins[0].focus();
