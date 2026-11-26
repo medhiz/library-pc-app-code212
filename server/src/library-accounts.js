@@ -119,7 +119,7 @@ module.exports = function installAccounts(Library, AppError) {
       return { reported: !!list, extra: list ? list.filter((a) => a.enabled && a.role === 'other').map((a) => a.name) : [], managed: !!pc.admin_pw_enc };
     },
     recentAccountEvents() {
-      return this.db.all(`SELECT e.pc_id, p.name pc_name, e.type, e.account, e.by_name, e.at, e.action FROM account_events e LEFT JOIN pcs p ON p.id = e.pc_id
+      return this.db.all(`SELECT e.id, e.pc_id, p.name pc_name, e.type, e.account, e.by_name, e.at, e.action FROM account_events e LEFT JOIN pcs p ON p.id = e.pc_id
         WHERE e.at > ? ORDER BY e.at DESC LIMIT 20`, [this.now() - 24 * 3600_000]);
     },
   });

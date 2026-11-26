@@ -178,12 +178,12 @@
     const line = snap.queue || [];
     // Library peripherals that are unplugged right now.
     const missingAll = snap.pcs.flatMap((p) => (p.devices ? p.devices.missing : []).map((d) => ({ ...d, pc: p })));
-    const accEv = snap.accountEvents || [];
+    const accEv = accountEventsToShow(snap.accountEvents || []);
     $('#deviceAlerts').hidden = missingAll.length === 0 && accEv.length === 0;
     $('#deviceAlerts').innerHTML = missingAll.length ? `<strong>⚠ ${missingAll.length} library peripheral${missingAll.length > 1 ? 's' : ''} unplugged</strong>
       <ul>${missingAll.slice(0, 12).map((d) => `<li><button class="linkbtn" data-openpc="${esc(d.pc.id)}">${esc(d.pc.name)}</button>${d.pc.location ? ` <span class="muted">(${esc(d.pc.location)})</span>` : ''}: ${esc(d.kind)} – ${esc(d.name)} <span class="muted">since ${hm(d.since)}</span></li>`).join('')}</ul>
       ${missingAll.length > 12 ? `<p class="muted small">… and ${missingAll.length - 12} more</p>` : ''}` : '';
-    if (accEv.length) $('#deviceAlerts').innerHTML += '<strong>⚠ ' + accEv.length + ' account change' + (accEv.length > 1 ? 's' : '') + ' on the PCs (last 24 h)</strong><ul>' + accEv.slice(0, 8).map((e) => '<li><button class="linkbtn" data-openpc="' + esc(e.pc_id) + '">' + esc(e.pc_name || e.pc_id) + '</button>: ' + esc(String(e.type || '').replace(/_/g, ' ')) + ' – <b>' + esc(e.account) + '</b> by ' + esc(e.by_name) + ' <span class="muted">' + hm(e.at) + (e.action ? ' · ' + esc(e.action) : '') + '</span></li>').join('') + '</ul>';
+    if (accEv.length) $('#deviceAlerts').innerHTML += accountAlertsHtml(accEv);
     $('#queuePanel').hidden = line.length === 0;
     $('#queueCount').textContent = line.length ? `(${line.length})` : '';
     $('#queueList').innerHTML = line.map((e) => `<li><span class="who">${esc(e.name || e.email)} <span class="muted">${esc(e.email)}</span></span>
@@ -320,6 +320,24 @@
     openUser = null; openPc = b.dataset.id; renderDrawer();
   };
   $('#search').oninput = renderFloor;
+  // Account-change alerts: 8 at a time, "See more" for the rest, and each one can be removed from this screen.
+  // Removing only hides it in this browser; the activity log keeps the record.
+  const ACC_SHOWN = 8;
+  let accShowAll = false;
+  const accKey = (e) => `${e.id ?? ''}|${e.pc_id}|${e.type}|${e.account}|${e.at}`;
+  function dismissedAccounts() { try { return new Set(JSON.parse(localStorage.getItem('lpc-dismissed-acc') || '[]')); } catch { return new Set(); } }
+  function accountEventsToShow(all) { const d = dismissedAccounts(); return all.filter((e) => !d.has(accKey(e))); }
+  function accountAlertsHtml(list) {
+    const shown = accShowAll ? list : list.slice(0, ACC_SHOWN);
+    const items = shown.map((e) => '<li data-acc="' + esc(accKey(e)) + '"><button class="linkbtn" data-openpc="' + esc(e.pc_id) + '">' + esc(e.pc_name || e.pc_id) + '</button>: ' + esc(String(e.type || '').replace(/_/g, ' ')) + ' – <b>' + esc(e.account) + '</b> by ' + esc(e.by_name) + ' <span class="muted">' + hm(e.at) + (e.action ? ' · ' + esc(e.action) : '') + '</span> <button class="linkbtn" data-acc-dismiss="' + esc(accKey(e)) + '" title="Remove this alert" aria-label="Remove this alert">✕</button></li>').join('');
+    const more = list.length > ACC_SHOWN ? '<li><button class="linkbtn" data-acc-more>' + (accShowAll ? 'Show less' : 'See more (' + (list.length - ACC_SHOWN) + ' more)') + '</button></li>' : '';
+    return '<strong>⚠ ' + list.length + ' account change' + (list.length > 1 ? 's' : '') + ' on the PCs (last 24 h)</strong><ul>' + items + more + '</ul>';
+  }
+  $('#deviceAlerts').addEventListener('click', (e) => {
+    const x = e.target.closest('[data-acc-dismiss]');
+    if (x) { const d = [...dismissedAccounts(), x.dataset.accDismiss]; try { localStorage.setItem('lpc-dismissed-acc', JSON.stringify(d.slice(-500))); } catch { /* private mode */ } renderFloor(); return; }
+    if (e.target.closest('[data-acc-more]')) { accShowAll = !accShowAll; renderFloor(); }
+  });
   $('#deviceAlerts').onclick = (e) => { const b = e.target.closest('[data-openpc]'); if (b) { openUser = null; openPc = b.dataset.openpc; renderDrawer(); } };
   $('#queueList').onclick = async (e) => {
     const b = e.target.closest('[data-unqueue]');
