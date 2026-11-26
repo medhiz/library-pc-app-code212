@@ -227,7 +227,12 @@ function createBootstrap({ run = defaultRun, post = postJson, log = console, dat
       }
       return;
     }
-    if (active) return;
+    if (active) {
+      // Older installs turned automatic sign-in on: turn it off so the account list shows when the PC starts.
+      await run('reg.exe', ['add', WINLOGON, '/v', 'AutoAdminLogon', '/t', 'REG_SZ', '/d', '0', '/f']);
+      log.info('[bootstrap] automatic sign-in turned off (the account list shows at start-up)');
+      return;
+    }
     if (!/^[A-Za-z0-9._-]{1,20}$/.test(account)) { log.warn(`[bootstrap] invalid patron account name "${account}"`); return; }
     // No password: patrons never type one, and Windows only allows blank-password accounts at the PC itself
     // (not over the network). The account may not change its own password; any other change is undone by the service.
@@ -250,7 +255,8 @@ function createBootstrap({ run = defaultRun, post = postJson, log = console, dat
     if (!r.ok) { log.warn(`[bootstrap] patron account setup failed: ${r.stderr.trim()}`); return; }
     const g = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psGroups], { env });
     if (!g.ok) log.warn(`[bootstrap] patron account groups: ${g.stderr.trim()}`);
-    for (const [name, value] of [['AutoAdminLogon', '1'], ['DefaultUserName', account], ['DefaultDomainName', '.'], ['ForceAutoLogon', '1']]) {
+    // No automatic sign-in: when the PC turns on, the Windows account list appears and the person picks the account.
+    for (const [name, value] of [['AutoAdminLogon', '0'], ['DefaultUserName', account], ['DefaultDomainName', '.'], ['ForceAutoLogon', '0']]) {
       await run('reg.exe', ['add', WINLOGON, '/v', name, '/t', 'REG_SZ', '/d', value, '/f']);
     }
     // Empty password for the automatic sign-in (reg.exe can't write an empty string with /d "", so via PowerShell).
