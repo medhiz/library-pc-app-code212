@@ -659,9 +659,9 @@
   $('#htable').onclick = async (e) => {
     const rn = e.target.closest('[data-rename]'); const del = e.target.closest('[data-delsess]');
     if (rn) {
-      const name = window.prompt('Name for this session:', rn.dataset.name || '');
-      if (name === null) return;
-      act(async () => { await api('PATCH', `/api/admin/sessions/${rn.dataset.rename}`, { label: name }); loadHistory(); }, 'Session renamed');
+      const r = await ask('Rename this session', [{ name: 'label', label: 'Name for this session', value: rn.dataset.name || '' }], 'Save');
+      if (!r) return;
+      act(async () => { await api('PATCH', `/api/admin/sessions/${rn.dataset.rename}`, { label: r.label }); loadHistory(); }, 'Session renamed');
     } else if (del) {
       if (!(await confirmBox('Delete this session from the history? It cannot be undone.', 'Delete'))) return;
       act(async () => { await api('DELETE', `/api/admin/sessions/${del.dataset.delsess}`); loadHistory(); }, 'Session deleted');
