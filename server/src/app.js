@@ -98,6 +98,45 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
   refreshLatestInstaller();
   setInterval(refreshLatestInstaller, 5 * 60_000).unref?.();
   app.get('/install', installOn, (req, res) => res.sendFile(path.join(pub, 'install.html')));
+  // One-click removal: a small Windows script that finds the installed app and removes it. Double-click it and accept the
+  // administrator prompt once. It works without the server, so it is always available on the install page.
+  app.get('/install/uninstall.cmd', installOn, (req, res) => {
+    const script = [
+      '@echo off',
+      'setlocal',
+      'title code212 Computers - remove',
+      'net session >nul 2>&1',
+      'if %errorlevel% neq 0 (',
+      '  echo Asking Windows for administrator permission...',
+      '  powershell -NoProfile -Command "Start-Process -FilePath \'%~f0\' -Verb RunAs"',
+      '  exit /b',
+      ')',
+      'echo Looking for code212 Computers on this computer...',
+      'set "CODE="',
+      'for /f "delims=" %%c in (\'powershell -NoProfile -Command "$k = Get-ChildItem \'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\',\'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\' | ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.DisplayName -eq \'Library PC\' } | Select-Object -First 1; if ($k) { $k.PSChildName }"\') do set "CODE=%%c"',
+      'if not defined CODE (',
+      '  echo The app is not installed on this computer.',
+      '  pause',
+      '  exit /b 0',
+      ')',
+      'echo Removing the app (this takes about a minute)...',
+      'msiexec /x %CODE% /qb /L*v "%TEMP%\code212-remove.log"',
+      'if errorlevel 1 (',
+      '  echo The removal did not finish. The log is at %TEMP%\code212-remove.log',
+      '  pause',
+      '  exit /b 1',
+      ')',
+      'echo.',
+      'echo Done. The app is removed from this computer.',
+      'pause',
+      'exit /b 0',
+      '',
+    ].join('\r\n');
+    res.set('Content-Type', 'application/octet-stream');
+    res.set('Content-Disposition', 'attachment; filename="Remove code212 Computers.cmd"');
+    res.set('Cache-Control', 'no-store');
+    res.send(script);
+  });
   // One-click install: a small Windows script with this server's address already filled in. Double-click it, accept
   // the administrator prompt once, and it downloads the newest installer, checks it, installs it and reports the result.
   app.get('/install/setup.cmd', installOn, h(async (req, res) => {

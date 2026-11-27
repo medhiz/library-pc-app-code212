@@ -1860,3 +1860,14 @@ test('message to a PC: the chosen time reaches the PC and is kept in the log', a
   const log = await admin('GET', '/api/admin/audit');
   assert.ok(JSON.stringify(log.body).includes('90 s'), 'the message and its time are in the activity log');
 });
+
+test('one-click remover: downloadable from the install page, asks for administrator permission, finds the app itself', async () => {
+  const r = await fetch(`${base}/install/uninstall.cmd`);
+  assert.equal(r.status, 200);
+  const text = await r.text();
+  assert.match(text, /Start-Process .* -Verb RunAs/);
+  assert.match(text, /DisplayName -eq 'Library PC'/);
+  assert.match(text, /msiexec \/x %CODE%/);
+  assert.match(r.headers.get('content-disposition'), /Remove code212 Computers\.cmd/);
+  assert.match(await (await fetch(`${base}/install`)).text(), /uninstall\.cmd/);
+});
