@@ -70,8 +70,11 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
   });
 
   const pub = path.join(__dirname, '..', 'public');
-  // Revalidate on every load (ETag) so an update reaches phones immediately.
-  app.use('/assets', express.static(path.join(pub, 'assets'), { maxAge: 0 }));
+  // Pages, scripts and styles are never kept as old copies (browser or Cloudflare): every load asks the server,
+  // which answers "not modified" (ETag) when nothing changed, so an update shows up at once.
+  const noStale = (res) => res.set('Cache-Control', 'no-cache, must-revalidate');
+  app.use((req, res, next) => { if (req.method === 'GET' && !req.path.startsWith('/api/')) noStale(res); next(); });
+  app.use('/assets', express.static(path.join(pub, 'assets'), { cacheControl: false }));
   app.use(auth.router);
 
   const h = (fn) => (req, res, next) => { Promise.resolve().then(() => fn(req, res, next)).catch(next); };
@@ -98,6 +101,16 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
   refreshLatestInstaller();
   setInterval(refreshLatestInstaller, 5 * 60_000).unref?.();
   app.get('/install', installOn, (req, res) => res.sendFile(path.join(pub, 'install.html')));
+  // One-click install: the installer with this server's address built in (release/code212-setup.msi, made with
+  // client\installeruild-msi.ps1 -ServerUrl). Double-click it and accept the administrator prompt.
+  app.get('/install/setup.msi', installOn, (req, res) => {
+    const file = path.join(downloadsDir(), 'code212-setup.msi');
+    if (!fs.existsSync(file)) return res.status(404).type('text/plain').send('The one-click installer is not on the server yet. Ask your administrator.');
+    res.set('Content-Type', 'application/x-msi');
+    res.set('Cache-Control', 'no-store');
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.download(file, 'Install code212 Computers.msi');
+  });
   // One-click removal: a small Windows script that finds the installed app and removes it. Double-click it and accept the
   // administrator prompt once. It works without the server, so it is always available on the install page.
   app.get('/install/uninstall.cmd', installOn, (req, res) => {
@@ -374,7 +387,7 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
   app.use('/api', me);
 
   // ------------------------------------------------------------ admin
-  app.use('/admin', auth.requireAdmin, express.static(path.join(pub, 'admin')));
+  app.use('/admin', auth.requireAdmin, express.static(path.join(pub, 'admin'), { cacheControl: false }));
 
   const admin = express.Router();
   admin.use(auth.requireAdmin);

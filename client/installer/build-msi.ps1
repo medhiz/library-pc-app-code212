@@ -14,7 +14,9 @@
 #>
 param(
   [string] $WixDir = '',
-  [string] $Manufacturer = 'Public Library'
+  [string] $Manufacturer = 'Public Library',
+  # The library server address baked into the installer (for the one-click download). Empty = ask for it on the command line.
+  [string] $ServerUrl = ''
 )
 $ErrorActionPreference = 'Stop'
 $client = Split-Path $PSScriptRoot -Parent
@@ -47,7 +49,7 @@ if ($LASTEXITCODE) { throw 'heat failed' }
 # Quoted as whole strings: PowerShell does not expand variables inside an unquoted argument that starts with "-".
 $appDir = Join-Path $stage 'app'
 & "$wix\candle.exe" -nologo -arch x64 -ext WixUtilExtension `
-  "-dVersion=$version" "-dManufacturer=$Manufacturer" "-dStageDir=$stage" "-dAppDir=$appDir" `
+  "-dVersion=$version" "-dManufacturer=$Manufacturer" "-dServerUrl=$ServerUrl" "-dStageDir=$stage" "-dAppDir=$appDir" `
   -out "$obj\" (Join-Path $PSScriptRoot 'LibraryPC.wxs') "$obj\AppFiles.wxs"
 if ($LASTEXITCODE) { throw 'candle failed' }
 

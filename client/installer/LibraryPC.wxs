@@ -32,7 +32,8 @@
     <Condition Message="Library PC must be installed by an administrator.">Privileged</Condition>
 
     <!-- Deployment properties (Secure = may be passed on the command line / by Group Policy transforms). -->
-    <Property Id="SERVERURL" Secure="yes" />
+    <!-- Default server address. A one-click installer is built with this set to the library server (build-msi.ps1 -ServerUrl). -->
+    <Property Id="SERVERURL" Secure="yes" Value="$(var.ServerUrl)" />
     <Property Id="ENROLLMENTCODE" Secure="yes" Hidden="yes" />
     <Property Id="PCNUMBER" Secure="yes" />
     <Property Id="PATRONACCOUNT" Secure="yes" />
