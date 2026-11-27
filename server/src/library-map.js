@@ -199,6 +199,8 @@ module.exports = function installMap(Library, AppError) {
         await this.db.run("INSERT INTO device_requests(token_hash, hostname, ip, suggested_number, status, created_at, setup_code) VALUES (?, ?, ?, ?, 'pending', ?, ?)",
           [sha256(token), host, str(ip, 60), n > 0 && n < 100000 ? n : null, this.now(), code]);
         await this.audit(`device (${host})`, 'device.register', `${str(ip, 60)} (setup code ${code})`);
+        // A computer asks to join (new, or the app installed again after it was removed): tell the admins at once.
+        this.fire('device-alert', { category: 'new-pc', hostname: host, ip: str(ip, 60), at: this.now() });
         this.fire('changed');
         return { requestToken: token, status: 'pending', setupCode: code, setupUrl: this.setupUrl(code) };
       });

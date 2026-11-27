@@ -143,6 +143,11 @@
     } catch { /* no audio */ }
   }
   function deviceAlert(a) {
+    if (a.category === 'new-pc') {
+      const msg = `A new computer asks to join: ${a.hostname || 'unknown'}. Approve it under PCs → New PCs.`;
+      toast('⚠ ' + msg, true); beep(); say(msg);
+      return;
+    }
     if (a.category === 'app') { toast(`⚠ ${a.pcName}: someone is removing the Library PC app${a.by ? ` (${a.by})` : ''}`, true); beep(); return; }
     if (a.category === 'report') { toast(`⚑ ${a.title}: ${a.text}`, true); beep(); refreshReportBadge(); if (!$('#tab-reports').hidden) loadReports(); return; }
     if (a.category === 'account') {

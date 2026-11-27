@@ -1884,3 +1884,16 @@ test('activity feed: sign-ins and sign-outs with the patron, each linked to its 
   const act = await admin('GET', `/api/admin/sessions/${signIn.sessionId}/activity`);
   assert.equal(act.status, 200, 'the session details open from the feed');
 });
+
+test('a computer that asks to join (new, or the app installed again) raises a new-PC alert for the admins', async () => {
+  const seen = [];
+  const onAlert = (a) => { if (a.category === 'new-pc') seen.push(a); };
+  srv.library.on('device-alert', onAlert);
+  try {
+    await srv.library.registerDevice({ hostname: 'LIB-PC-REINSTALL', pcNumber: 12, ip: '10.0.0.5' });
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].hostname, 'LIB-PC-REINSTALL');
+  } finally {
+    srv.library.off?.('device-alert', onAlert) || srv.library.removeListener?.('device-alert', onAlert);
+  }
+});
