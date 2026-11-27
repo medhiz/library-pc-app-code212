@@ -597,6 +597,7 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
   admin.get('/stats', h(async (req, res) => res.json(await library.statsRange(rangeQuery(req)))));
   admin.get('/users/:id', h(async (req, res) => res.json(await library.userDetail(Number(req.params.id)))));
   admin.get('/sessions/:id/activity', h(async (req, res) => res.json(await library.sessionActivity(req.params.id, actor(req)))));
+  admin.get('/activity-feed', h(async (req, res) => res.json(await library.activityFeed({ limit: req.query.limit }))));
   admin.get('/pcs/:id/accounts', h(async (req, res) => res.json(await library.pcAccounts(req.params.id))));
   admin.get('/pcs/:id/admin-password', h(async (req, res) => { res.set('Cache-Control', 'no-store'); res.json(await library.revealAdminPassword(req.params.id, actor(req))); }));
   admin.post('/pcs/:id/admin-password/rotate', h(async (req, res) => res.json(await library.rotateAdminPassword(req.params.id, actor(req)))));

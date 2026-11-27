@@ -1871,3 +1871,15 @@ test('one-click remover: downloadable from the install page, asks for administra
   assert.match(r.headers.get('content-disposition'), /Remove code212 Computers\.cmd/);
   assert.match(await (await fetch(`${base}/install`)).text(), /uninstall\.cmd/);
 });
+
+test('activity feed: sign-ins and sign-outs with the patron, each linked to its session', async () => {
+  const admin = await login('admin@library.org');
+  const r = await admin('GET', '/api/admin/activity-feed?limit=50');
+  assert.equal(r.status, 200);
+  assert.ok(Array.isArray(r.body) && r.body.length > 0, 'the sessions from the other tests are listed');
+  const signIn = r.body.find((x) => x.kind === 'sign-in' && x.sessionId);
+  assert.ok(signIn, 'a sign-in is listed with its session');
+  assert.ok(signIn.who, 'with who signed in');
+  const act = await admin('GET', `/api/admin/sessions/${signIn.sessionId}/activity`);
+  assert.equal(act.status, 200, 'the session details open from the feed');
+});

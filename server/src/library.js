@@ -1482,6 +1482,36 @@ class Library extends EventEmitter {
     return { sessionsToday, avgMinutes: avg ? Math.round(avg / MIN) : 0, noShows, reservations, uniqueUsers, queued, avgWaitMinutes: avgWait ? Math.round(avgWait / MIN) : 0, byHour };
   }
 
+  /**
+   * Activity feed: sign-ins and sign-outs of patrons, and peripherals unplugged or plugged back in during a session.
+   * Newest first. Each item links to its session (open it for the websites and apps it used).
+   */
+  async activityFeed({ limit = 200 } = {}) {
+    const n = Math.min(500, Math.max(1, Number(limit) || 200));
+    const sessions = await this.db.all(`
+      SELECT s.id, s.pc_id, p.name pc_name, s.started_at, s.ended_at, s.end_reason, s.guest_label, u.email, u.name
+      FROM sessions s LEFT JOIN users u ON u.id = s.user_id LEFT JOIN pcs p ON p.id = s.pc_id
+      ORDER BY s.started_at DESC LIMIT ?`, [n]);
+    const devices = await this.db.all(`
+      SELECT d.id, d.pc_id, p.name pc_name, d.session_id, d.kind, d.name, d.status, d.at, u.email, u.name user_name
+      FROM device_events d LEFT JOIN users u ON u.id = d.user_id LEFT JOIN pcs p ON p.id = d.pc_id
+      ORDER BY d.at DESC LIMIT ?`, [n]);
+    const who = (email, name, guest) => (email ? `${name ? `${name} ` : ''}${email}` : (guest || 'Guest'));
+    const items = [];
+    for (const s of sessions) {
+      const w = who(s.email, s.name, s.guest_label);
+      items.push({ at: s.started_at, kind: 'sign-in', pc: s.pc_name || s.pc_id, who: w, sessionId: s.id, text: 'Signed in' });
+      if (s.ended_at) items.push({ at: s.ended_at, kind: 'sign-out', pc: s.pc_name || s.pc_id, who: w, sessionId: s.id, text: `Signed out${s.end_reason ? ` (${s.end_reason})` : ''}` });
+    }
+    for (const d of devices) {
+      const w = who(d.email, d.user_name, null);
+      items.push({ at: d.at, kind: d.status === 'removed' ? 'device-removed' : 'device-returned', pc: d.pc_name || d.pc_id, who: d.session_id ? w : '—', sessionId: d.session_id || null,
+        text: `${d.kind || 'Device'} ${d.name || ''} ${d.status === 'removed' ? 'unplugged' : 'plugged back in'}` });
+    }
+    items.sort((a, b) => b.at - a.at);
+    return items.slice(0, n);
+  }
+
   history({ limit = 200, offset = 0, q = '', from = 0, to = 0 } = {}) {
     const where = ['TRUE'];
     const args = [];

@@ -1062,7 +1062,14 @@
   // Action groups for the filter: the part before the first dot (pc.enable -> "pc").
   const AUDIT_GROUP = { pc: 'PCs', queue: 'Queue', session: 'Sessions', user: 'Patrons', patron: 'Patrons', staff: 'Staff', settings: 'Settings', report: 'Reports', exam: 'Exams', app: 'Apps', bulk: 'Bulk actions', remote: 'Remote view', account: 'Accounts' };
   const auditGroup = (action) => String(action || '').split('.')[0];
-  async function loadAudit() {
+  async function loadFeed() {
+    const rows = await api('GET', '/api/admin/activity-feed?limit=200').catch(() => []);
+    $('#feedEmpty').hidden = rows.length > 0;
+    $('#feedTable tbody').innerHTML = rows.map((r) => `<tr${r.sessionId ? ` data-sess="${r.sessionId}" class="clickable"` : ''}><td>${dt(r.at)}</td><td>${esc(r.pc || '')}</td><td>${esc(r.who || '')}</td><td>${esc(r.text || '')}</td></tr>`).join('');
+  }
+  $('#feedTable').addEventListener('click', (e) => { const tr = e.target.closest('[data-sess]'); if (tr) openActivity(Number(tr.dataset.sess), {}); });
+    async function loadAudit() {
+    loadFeed();
     auditRows = await api('GET', '/api/admin/audit?limit=1000').catch(() => []);
     const keep = (sel, values, label) => {
       const el = $(sel), cur = el.value;

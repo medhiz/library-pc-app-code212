@@ -413,6 +413,12 @@
 
     <!-- AUDIT -->
     <section id="tab-audit" class="tab" hidden>
+      <div class="panel">
+        <h2>Who used the computers</h2>
+        <p class="muted small">Sign-ins and sign-outs of patrons, and peripherals unplugged or plugged back in during a session. Click a line to see the websites and apps of that session.</p>
+        <div class="tablewrap"><table id="feedTable"><thead><tr><th>Time</th><th>Computer</th><th>Who</th><th>What</th></tr></thead><tbody></tbody></table></div>
+        <p class="empty" id="feedEmpty" hidden>Nothing recorded yet.</p>
+      </div>
       <div class="toolbar" id="auditFilters">
         <input type="search" id="aSearch" placeholder="Search who, action or detail" aria-label="Search the activity log">
         <select id="aType" aria-label="Type of action"><option value="">All actions</option></select>
