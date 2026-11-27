@@ -641,7 +641,7 @@
         if (r) act(() => api('PATCH', base, r), 'Saved');
         return;
       }
-      case 'delete': if (await confirmBox(`Remove ${p.id} from the system? If its client is still running it will register again.`)) act(async () => { await api('DELETE', base); closeDrawer(); }, 'PC removed'); return;
+      case 'delete': if (await confirmBox(`Remove ${p.id} from the system? The Library PC app stays on that computer. It is removed only with the administrator command on that computer.`)) act(async () => { await api('DELETE', base); closeDrawer(); }, 'PC removed'); return;
       default:
     }
   };
