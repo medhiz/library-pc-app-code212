@@ -1868,6 +1868,7 @@ test('one-click remover: downloadable from the install page, asks for administra
   assert.match(text, /Start-Process .* -Verb RunAs/);
   assert.match(text, /DisplayName -eq 'Library PC'/);
   assert.match(text, /msiexec \/x %CODE%/);
+  assert.match(text, /net user "%GUEST%" \/delete/);
   assert.match(r.headers.get('content-disposition'), /Remove code212 Computers\.cmd/);
   assert.match(await (await fetch(`${base}/install`)).text(), /uninstall\.cmd/);
 });
