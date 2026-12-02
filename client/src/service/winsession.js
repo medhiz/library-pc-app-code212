@@ -67,6 +67,42 @@ function createWin({ serviceExe, uiExe, log = console }) {
       const want = String(account).toLowerCase();
       return r.stdout.split(/\r?\n/).some((n) => n.trim().toLowerCase().split('\\').pop() === want);
     },
+
+    async tcpPeerPid(localPort, remotePort) {
+      if (!localPort || !remotePort) return -1;
+      const r = await run(serviceExe, ['--tcp-pid', String(remotePort), String(localPort)], 5000);
+      const pid = parseInt(r.stdout.trim(), 10);
+      return Number.isFinite(pid) ? pid : -1;
+    },
+
+    verifyWindows(username, password, adGroup = '') {
+      return new Promise((resolve) => {
+        const args = ['--verify-windows', String(username || '')];
+        if (adGroup) args.push('--ad-group', String(adGroup));
+        const child = execFile(serviceExe, args, { windowsHide: true, timeout: 15_000 }, (err, stdout) => {
+          if (err) return resolve({ ok: false, error: 'Verification failed.' });
+          try { resolve(JSON.parse(String(stdout).trim())); } catch { resolve({ ok: false, error: 'Verification failed.' }); }
+        });
+        child.stdin.end(`${String(password || '').replace(/[\r\n]/g, '')}\n`);
+      });
+    },
+
+    async fileInfo(filePath) {
+      const r = await run(serviceExe, ['--file-info', String(filePath || '')], 15_000);
+      try { return JSON.parse(r.stdout.trim()); } catch { return { ok: false }; }
+    },
+
+    runElevated(sessionId, username, password, exe, args = []) {
+      return new Promise((resolve) => {
+        const cmdArgs = ['--run-elevated', String(sessionId), String(username), String(exe), ...args.map(String)];
+        const child = execFile(serviceExe, cmdArgs, { windowsHide: true, timeout: 20_000 }, (err, stdout, stderr) => {
+          if (err) return resolve({ ok: false, error: String(stderr || err.message).trim() });
+          const m = String(stdout).match(/pid (\d+)/);
+          resolve({ ok: true, pid: m ? Number(m[1]) : null });
+        });
+        child.stdin.end(`${String(password || '').replace(/[\r\n]/g, '')}\n`);
+      });
+    },
   };
 }
 

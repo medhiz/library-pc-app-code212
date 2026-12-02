@@ -83,6 +83,10 @@ namespace LibraryPC
                         case "--account-events": return Accounts.Events(rest.Count > 1 ? long.Parse(rest[1]) : 0);
                         case "--set-password": return Accounts.SetPassword(rest[1]);
                         case "--protect": return Protector.Run(rest);
+                        case "--tcp-pid": return TcpOwner.PrintPid(int.Parse(rest[1]), int.Parse(rest[2]));
+                        case "--verify-windows": return WindowsAuth.Verify(rest);
+                        case "--file-info": return FileInspector.Print(rest[1]);
+                        case "--run-elevated": return Win.RunElevated(int.Parse(rest[1]), rest[2], rest[3], JoinArgs(rest, 4));
                         case "--console":
                             var host = new AgentHost();
                             host.Start();
@@ -330,6 +334,94 @@ namespace LibraryPC
         {
             if (!WTSLogoffSession(IntPtr.Zero, (uint)sessionId, false)) throw new Win32Exception(Marshal.GetLastWin32Error(), "WTSLogoffSession");
             return 0;
+        }
+
+        const uint LOGON32_LOGON_INTERACTIVE = 2, LOGON32_PROVIDER_DEFAULT = 0;
+        const int TokenSessionId = 12, TokenElevationType = 18, TokenLinkedToken = 19;
+
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern bool LogonUser(string user, string domain, string password, uint logonType, uint logonProvider, out IntPtr token);
+        [DllImport("advapi32.dll", SetLastError = true)]
+        static extern bool GetTokenInformation(IntPtr token, int infoClass, IntPtr info, int len, out int retLen);
+        [DllImport("advapi32.dll", SetLastError = true)]
+        static extern bool SetTokenInformation(IntPtr token, int infoClass, ref uint value, int len);
+
+        public static void ParseAccount(string raw, out string domain, out string user)
+        {
+            raw = (raw ?? "").Trim();
+            int slash = raw.IndexOf('\\');
+            if (slash > 0) { domain = raw.Substring(0, slash); user = raw.Substring(slash + 1); return; }
+            domain = null; user = raw;
+        }
+
+        static IntPtr GetElevatedPrimaryToken(IntPtr userToken)
+        {
+            IntPtr primary = IntPtr.Zero, linked = IntPtr.Zero;
+            int retLen;
+            IntPtr buf = Marshal.AllocHGlobal(IntPtr.Size);
+            try
+            {
+                int elevType = 0;
+                if (GetTokenInformation(userToken, TokenElevationType, buf, 4, out retLen)) elevType = Marshal.ReadInt32(buf);
+                if (elevType == 3 && GetTokenInformation(userToken, TokenLinkedToken, buf, IntPtr.Size, out retLen)) linked = Marshal.ReadIntPtr(buf);
+            }
+            finally { Marshal.FreeHGlobal(buf); }
+            IntPtr source = linked != IntPtr.Zero ? linked : userToken;
+            try
+            {
+                if (!DuplicateTokenEx(source, MAXIMUM_ALLOWED, IntPtr.Zero, 2, 1, out primary))
+                    throw new Win32Exception(Marshal.GetLastWin32Error(), "DuplicateTokenEx");
+                return primary;
+            }
+            finally { if (linked != IntPtr.Zero) CloseHandle(linked); }
+        }
+
+        public static int RunElevated(int sessionId, string account, string exe, string args)
+        {
+            string pw = Console.In.ReadLine() ?? "";
+            if (string.IsNullOrEmpty(pw) || string.IsNullOrEmpty(account) || !File.Exists(exe))
+            {
+                Console.Error.WriteLine("invalid parameters");
+                return 2;
+            }
+            string domain, user;
+            ParseAccount(account, out domain, out user);
+            IntPtr userToken;
+            if (!LogonUser(user, domain, pw, LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, out userToken))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "LogonUser failed");
+            IntPtr primary = IntPtr.Zero, env = IntPtr.Zero;
+            try
+            {
+                using (var id = new System.Security.Principal.WindowsIdentity(userToken))
+                {
+                    var pr = new System.Security.Principal.WindowsPrincipal(id);
+                    if (!pr.IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))
+                        throw new UnauthorizedAccessException("Account is not an administrator");
+                }
+                primary = GetElevatedPrimaryToken(userToken);
+                uint sid = (uint)sessionId;
+                if (!SetTokenInformation(primary, TokenSessionId, ref sid, 4))
+                    throw new Win32Exception(Marshal.GetLastWin32Error(), "SetTokenInformation(TokenSessionId)");
+                if (!CreateEnvironmentBlock(out env, primary, false)) env = IntPtr.Zero;
+                var si = new STARTUPINFO();
+                si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
+                si.lpDesktop = "winsta0\\default";
+                PROCESS_INFORMATION pi;
+                var cmd = new StringBuilder(Program.Quote(exe) + (string.IsNullOrEmpty(args) ? "" : " " + args));
+                if (!CreateProcessAsUser(primary, null, cmd, IntPtr.Zero, IntPtr.Zero, false,
+                        CREATE_UNICODE_ENVIRONMENT | NORMAL_PRIORITY_CLASS, env, Path.GetDirectoryName(exe), ref si, out pi))
+                    throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateProcessAsUser");
+                Console.WriteLine("pid " + pi.dwProcessId);
+                Console.Out.Flush();
+                CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+                return 0;
+            }
+            finally
+            {
+                if (env != IntPtr.Zero) DestroyEnvironmentBlock(env);
+                if (primary != IntPtr.Zero) CloseHandle(primary);
+                CloseHandle(userToken);
+            }
         }
     }
 
@@ -782,6 +874,146 @@ namespace LibraryPC
             inp[0].type = INPUT_KEYBOARD;
             inp[0].u.ki = new KEYBDINPUT { wVk = vk, wScan = scan, dwFlags = flags };
             SendInput(1, inp, Marshal.SizeOf(typeof(INPUT)));
+        }
+    }
+
+    // ------------------------------------------------------------------ local TCP owner PID
+    static class TcpOwner
+    {
+        const int AF_INET = 2;
+        const int TCP_TABLE_OWNER_PID_ALL = 5;
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct MIB_TCPROW_OWNER_PID { public uint dwState, dwLocalAddr, dwLocalPort, dwRemoteAddr, dwRemotePort, dwOwningPid; }
+
+        [DllImport("iphlpapi.dll", SetLastError = true)]
+        static extern uint GetExtendedTcpTable(IntPtr pTcpTable, ref int dwOutBufLen, bool sort, int ipVersion, int tblClass, uint reserved);
+
+        static int Port(uint raw) { int p = (int)(raw & 0xFFFF); return ((p & 0xFF) << 8) | ((p >> 8) & 0xFF); }
+
+        public static int PrintPid(int localPort, int remotePort)
+        {
+            int size = 0;
+            GetExtendedTcpTable(IntPtr.Zero, ref size, false, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0);
+            IntPtr buf = Marshal.AllocHGlobal(size);
+            try
+            {
+                if (GetExtendedTcpTable(buf, ref size, false, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0) != 0) { Console.WriteLine("-1"); return 0; }
+                int count = Marshal.ReadInt32(buf);
+                IntPtr rowPtr = IntPtr.Add(buf, 4);
+                int rowSize = Marshal.SizeOf(typeof(MIB_TCPROW_OWNER_PID));
+                for (int i = 0; i < count; i++)
+                {
+                    var row = (MIB_TCPROW_OWNER_PID)Marshal.PtrToStructure(rowPtr, typeof(MIB_TCPROW_OWNER_PID));
+                    if (row.dwLocalAddr == 0x0100007F && row.dwRemoteAddr == 0x0100007F
+                        && Port(row.dwLocalPort) == localPort && Port(row.dwRemotePort) == remotePort)
+                    {
+                        Console.WriteLine(row.dwOwningPid);
+                        return 0;
+                    }
+                    rowPtr = IntPtr.Add(rowPtr, rowSize);
+                }
+            }
+            finally { Marshal.FreeHGlobal(buf); }
+            Console.WriteLine("-1");
+            return 0;
+        }
+    }
+
+    // ------------------------------------------------------------------ Windows / AD / LAPS credential check
+    static class WindowsAuth
+    {
+        const uint LOGON32_LOGON_INTERACTIVE = 2, LOGON32_PROVIDER_DEFAULT = 0;
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern bool LogonUser(string user, string domain, string password, uint logonType, uint logonProvider, out IntPtr token);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+        static string J(string s) { return "\"" + (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"") + "\""; }
+
+        public static int Verify(List<string> args)
+        {
+            if (args.Count < 2) { Console.WriteLine("{\"ok\":false,\"error\":\"Username required.\"}"); return 0; }
+            string rawUser = args[1], adGroup = "";
+            int g = args.IndexOf("--ad-group");
+            if (g >= 0 && g + 1 < args.Count) adGroup = args[g + 1];
+            string pw = Console.In.ReadLine() ?? "";
+            if (string.IsNullOrEmpty(pw)) { Console.WriteLine("{\"ok\":false,\"error\":\"Password required.\"}"); return 0; }
+            string domain, user;
+            Win.ParseAccount(rawUser, out domain, out user);
+            IntPtr token;
+            if (!LogonUser(user, domain, pw, LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, out token))
+            {
+                Console.WriteLine("{\"ok\":false,\"error\":\"Invalid Windows username or password.\"}");
+                return 0;
+            }
+            try
+            {
+                using (var id = new System.Security.Principal.WindowsIdentity(token))
+                {
+                    var pr = new System.Security.Principal.WindowsPrincipal(id);
+                    bool isAdmin = pr.IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+                    bool inGroup = !string.IsNullOrEmpty(adGroup) && pr.IsInRole(adGroup);
+                    if (!isAdmin && !inGroup)
+                    {
+                        Console.WriteLine("{\"ok\":false,\"error\":\"This account does not have administrator rights.\"}");
+                        return 0;
+                    }
+                    Console.WriteLine("{\"ok\":true,\"user\":" + J(id.Name) + ",\"admin\":" + (isAdmin ? "true" : "false") + "}");
+                    return 0;
+                }
+            }
+            finally { CloseHandle(token); }
+        }
+    }
+
+    // ------------------------------------------------------------------ File info (SHA-256 + Authenticode)
+    static class FileInspector
+    {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct WINTRUST_FILE_INFO { public uint cbStruct; public string pcwszFilePath; public IntPtr hFile, pgKnownSubject; }
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct WINTRUST_DATA
+        {
+            public uint cbStruct; public IntPtr pPolicyCallbackData, pSIPClientData;
+            public uint dwUIChoice, fdwRevocationChecks, dwUnionChoice; public IntPtr pFile;
+            public uint dwStateAction; public IntPtr hWVTStateData; public string pwszURLReference; public uint dwProvFlags, dwUIContext;
+        }
+        [DllImport("wintrust.dll", CharSet = CharSet.Unicode)]
+        static extern uint WinVerifyTrust(IntPtr hwnd, [MarshalAs(UnmanagedType.LPStruct)] Guid pgActionID, IntPtr pWVTData);
+
+        static bool IsSignatureTrusted(string file)
+        {
+            var action = new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
+            var fi = new WINTRUST_FILE_INFO { cbStruct = (uint)Marshal.SizeOf(typeof(WINTRUST_FILE_INFO)), pcwszFilePath = file };
+            IntPtr pFi = Marshal.AllocHGlobal(Marshal.SizeOf(fi));
+            IntPtr pWd = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(WINTRUST_DATA)));
+            try
+            {
+                Marshal.StructureToPtr(fi, pFi, false);
+                var wd = new WINTRUST_DATA { cbStruct = (uint)Marshal.SizeOf(typeof(WINTRUST_DATA)), dwUIChoice = 2, fdwRevocationChecks = 0, dwUnionChoice = 1, pFile = pFi, dwStateAction = 0 };
+                Marshal.StructureToPtr(wd, pWd, false);
+                return WinVerifyTrust(IntPtr.Zero, action, pWd) == 0;
+            }
+            finally { Marshal.FreeHGlobal(pWd); Marshal.FreeHGlobal(pFi); }
+        }
+        static string J(string s) { return "\"" + (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"") + "\""; }
+
+        public static int Print(string file)
+        {
+            if (!File.Exists(file)) { Console.WriteLine("{\"ok\":false}"); return 0; }
+            var fi = new FileInfo(file);
+            string sha256;
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+            using (var fs = File.OpenRead(file)) sha256 = BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "").ToLowerInvariant();
+            string publisher = ""; bool signed = false, trusted = false;
+            try
+            {
+                var cert = System.Security.Cryptography.X509Certificates.X509Certificate.CreateFromSignedFile(file);
+                signed = true; publisher = cert.Subject ?? ""; trusted = IsSignatureTrusted(file);
+            }
+            catch { }
+            Console.WriteLine("{\"ok\":true,\"name\":" + J(fi.Name) + ",\"size\":" + fi.Length + ",\"sha256\":" + J(sha256)
+                + ",\"signed\":" + (signed ? "true" : "false") + ",\"trusted\":" + (trusted ? "true" : "false") + ",\"publisher\":" + J(publisher) + "}");
+            return 0;
         }
     }
 }

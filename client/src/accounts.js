@@ -42,16 +42,32 @@ function helperRunner(exe) {
   });
 }
 
+function detectWindowsLaps() {
+  return new Promise((resolve) => {
+    if (process.platform !== 'win32') return resolve(false);
+    execFile('reg.exe', ['query', 'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\LAPS', '/v', 'BackupDirectory'],
+      { windowsHide: true, timeout: 5000 }, (err, stdout) => {
+        if (!err && /BackupDirectory\s+REG_DWORD\s+0x[12]/i.test(String(stdout))) return resolve(true);
+        execFile('reg.exe', ['query', 'HKLM\\SOFTWARE\\Microsoft\\Policies\\LAPS', '/v', 'BackupDirectory'],
+          { windowsHide: true, timeout: 5000 }, (err2, stdout2) => resolve(!err2 && /BackupDirectory\s+REG_DWORD\s+0x[12]/i.test(String(stdout2))));
+      });
+  });
+}
+
 class AccountWatcher {
-  constructor({ run, clearGuestPassword, client, cfg, stateFile, log = console, now = () => Date.now(), makePassword = randomPassword }) {
-    Object.assign(this, { run, clearGuestPassword, client, cfg, stateFile, log, now, makePassword });
+  constructor({ run, clearGuestPassword, client, cfg, stateFile, log = console, now = () => Date.now(), makePassword = randomPassword, detectLaps = detectWindowsLaps }) {
+    Object.assign(this, { run, clearGuestPassword, client, cfg, stateFile, log, now, makePassword, detectLaps });
     this.state = this.load();
+    this.lapsActive = false;
     this.lastListJson = null; this.lastReport = 0; this.warnedMissing = false; this.busy = false;
   }
 
   load() { try { return JSON.parse(fs.readFileSync(this.stateFile, 'utf8')); } catch { return {}; } }
   save() { try { fs.writeFileSync(this.stateFile, JSON.stringify(this.state)); } catch (e) { this.log.warn('[accounts] cannot save state', e.message); } }
-  policy() { return (this.client.server && this.client.server.accounts) || {}; }
+  policy() {
+    const p = (this.client.server && this.client.server.accounts) || {};
+    return this.lapsActive ? { ...p, manageAdmin: false } : p;
+  }
   online() { return this.client.connection === 'online'; }
 
   async listAccounts() {
@@ -116,6 +132,7 @@ class AccountWatcher {
     try {
       const list = await this.listAccounts();
       if (!list) return;
+      this.lapsActive = await this.detectLaps();
       const p = this.policy();
       const admin = this.adminAccount(list);
       const guest = String(this.cfg.patronAccount || 'Patron').toLowerCase();

@@ -34,6 +34,8 @@ function createUiServer({ port = DEFAULT_PORT, host = '127.0.0.1' } = {}) {
   const ee = new EventEmitter();
   const server = net.createServer((socket) => {
     const conn = new EventEmitter();
+    conn.localPort = socket.localPort;
+    conn.remotePort = socket.remotePort;
     conn.send = (msg) => write(socket, msg);
     conn.close = () => socket.destroy();
     lineReader(socket, (msg) => conn.emit('message', msg));

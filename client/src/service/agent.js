@@ -185,9 +185,18 @@ class Agent extends EventEmitter {
       if (!verified) {
         if (msg.type !== 'hello') return conn.close();
         if (this.serviceMode && this.uiExe && !this.cfg.devMode) {
-          const p = await this.win.processPath(msg.pid);
+          let pidToCheck = msg.pid;
+          if (this.win.tcpPeerPid && conn.localPort && conn.remotePort) {
+            const realPid = await this.win.tcpPeerPid(conn.localPort, conn.remotePort);
+            if (realPid <= 0 || realPid !== Number(msg.pid)) {
+              this.log.warn(`[ui] refused spoofed pid ${msg.pid} (actual socket pid ${realPid})`);
+              return conn.close();
+            }
+            pidToCheck = realPid;
+          }
+          const p = await this.win.processPath(pidToCheck);
           if (!p || path.resolve(p).toLowerCase() !== path.resolve(this.uiExe).toLowerCase()) {
-            this.log.warn(`[ui] refused connection from pid ${msg.pid} (${p || 'unknown'})`);
+            this.log.warn(`[ui] refused connection from pid ${pidToCheck} (${p || 'unknown'})`);
             return conn.close();
           }
         }
@@ -516,12 +525,12 @@ class Agent extends EventEmitter {
 
   // ------------------------------------------------------------------ maintenance mode
   staffUnlock(password, minutes) {
-    if (this.isUninstallCode(password)) { this.uninstallSelf('uninstall code at the PC'); return { ok: true, uninstall: true }; }
-    if (this.isAdminCode(password)) return this.doAdminSwitch('admin code at the PC');
-    if (this.isGuestCode(password)) return { ok: true, guestForm: true }; // the lock screen then asks for a name
     const locked = this.limiter.lockedForMs();
     if (locked) return { ok: false, error: `Too many wrong passwords. Try again in ${Math.ceil(locked / MIN)} min.` };
-    if (!this.cfg.staffPasswordHash) return { ok: false, error: 'No staff password is set on this PC (staffPasswordHash in config.json).' };
+    if (this.isUninstallCode(password)) { this.limiter.success(); this.uninstallSelf('uninstall code at the PC'); return { ok: true, uninstall: true }; }
+    if (this.isAdminCode(password)) { this.limiter.success(); return this.doAdminSwitch('admin code at the PC'); }
+    if (this.isGuestCode(password)) { this.limiter.success(); return { ok: true, guestForm: true }; } // the lock screen then asks for a name
+    if (!this.cfg.staffPasswordHash) { this.limiter.fail(); return { ok: false, error: 'No staff password is set on this PC (staffPasswordHash in config.json).' }; }
     if (!verifyPassword(password, this.cfg.staffPasswordHash)) {
       this.limiter.fail();
       this.log.warn('[maintenance] wrong staff password');
@@ -541,9 +550,9 @@ class Agent extends EventEmitter {
    * comes back when the admin signs out), or after 10 minutes if nobody does.
    */
   async requestAdminSwitch(password) {
-    if (this.isUninstallCode(password)) { this.uninstallSelf('uninstall code at the PC'); return { ok: true, uninstall: true }; }
     const locked = this.limiter.lockedForMs();
     if (locked) return { ok: false, error: `Too many wrong passwords. Try again in ${Math.ceil(locked / MIN)} min.` };
+    if (this.isUninstallCode(password)) { this.limiter.success(); this.uninstallSelf('uninstall code at the PC'); return { ok: true, uninstall: true }; }
     if (!this.cfg.staffPasswordHash) return { ok: false, error: 'No staff password is set on this PC (staffPasswordHash in config.json).' };
     if (!verifyPassword(password, this.cfg.staffPasswordHash)) { this.limiter.fail(); this.log.warn('[admin-switch] wrong staff password'); return { ok: false, error: 'Wrong password.' }; }
     this.limiter.success();

@@ -163,11 +163,28 @@ class Cleaner {
       .filter(({ dir }) => { const rel = path.relative(this.home, dir); return rel && !rel.startsWith('..') && !path.isAbsolute(rel); });
   }
 
+  async isSafeDir(dir) {
+    let st;
+    try { st = await fs.promises.lstat(dir); } catch { return null; }
+    if (st.isSymbolicLink()) return false;
+    try {
+      const homeReal = await fs.promises.realpath(this.home);
+      const real = await fs.promises.realpath(dir);
+      const rel = path.relative(homeReal, real);
+      return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
+    } catch { return false; }
+  }
+
   /** Delete the contents of every target folder. Locked files are skipped. */
   async wipeFiles() {
     let removed = 0; let failed = 0;
     const jobs = [...this.targets().map((dir) => ({ dir, keep: new Set() })), ...this.sweeps()];
     for (const { dir, keep } of jobs) {
+      if (dir !== this.recycleBinDir()) {
+        const safe = await this.isSafeDir(dir);
+        if (safe === null) continue;
+        if (!safe) { this.log.warn(`[cleanup] skipping unsafe/reparse dir: ${dir}`); continue; }
+      }
       let entries;
       try { entries = await fs.promises.readdir(dir); } catch { continue; }
       for (const e of entries) {
