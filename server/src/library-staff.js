@@ -19,6 +19,7 @@ const PERMISSIONS = {
   patrons: "Patrons' daily limits and the waiting line",
   activity: 'See the apps and websites of sessions',
   passwords: "See and change the PCs' admin password",
+  elevation: 'Approve student install/elevation requests and issue one-time staff codes',
   exports: 'Export reports (CSV)',
   audit: 'See the activity log',
 };
