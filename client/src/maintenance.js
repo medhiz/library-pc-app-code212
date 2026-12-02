@@ -1,8 +1,9 @@
 'use strict';
 /**
- * Staff password for maintenance mode. Stored only as a salted PBKDF2-SHA256 hash:
- *   "pbkdf2-sha256$<iterations>$<salt base64>$<hash base64>"
- * (deploy/setup-pc.ps1 and tools/hash-password.js produce this format.)
+ * Staff password & offline per-PC TOTP verification.
+ *   - Password hash format: "pbkdf2-sha256$<iterations>$<salt base64>$<hash base64>"
+ *   - Offline TOTP: RFC 6238 (SHA-1, 6 digits, 30 s step), secret synced as hex from server
+ *     and stored only in %ProgramData%\LibraryPC\state\ (SYSTEM + Administrators only).
  */
 const crypto = require('crypto');
 
@@ -23,6 +24,32 @@ function verifyPassword(password, stored) {
   return got.length === expect.length && crypto.timingSafeEqual(got, expect);
 }
 
+/** RFC 6238 TOTP (SHA-1, 6 digits, 30 s step) — matches server/src/library-verify.js. */
+function totpAt(secretBuf, timeMs = Date.now(), stepSec = 30) {
+  const counter = BigInt(Math.floor(timeMs / 1000 / stepSec));
+  const msg = Buffer.alloc(8);
+  msg.writeBigUInt64BE(counter);
+  const h = crypto.createHmac('sha1', secretBuf).update(msg).digest();
+  const off = h[h.length - 1] & 0x0f;
+  const bin = ((h[off] & 0x7f) << 24)
+    | ((h[off + 1] & 0xff) << 16)
+    | ((h[off + 2] & 0xff) << 8)
+    | (h[off + 3] & 0xff);
+  return String(bin % 1_000_000).padStart(6, '0');
+}
+
+function verifyTotp(secretHex, code, timeMs = Date.now(), windowSteps = 1) {
+  if (!/^[a-f0-9]{32,128}$/i.test(String(secretHex || ''))) return false;
+  const c = String(code || '').trim();
+  if (!/^\d{6}$/.test(c)) return false;
+  const buf = Buffer.from(secretHex, 'hex');
+  for (let w = -windowSteps; w <= windowSteps; w++) {
+    const expect = totpAt(buf, timeMs + w * 30_000);
+    if (crypto.timingSafeEqual(Buffer.from(c), Buffer.from(expect))) return true;
+  }
+  return false;
+}
+
 /** 5 wrong attempts -> locked 5 min, doubling each time (max 1 h). */
 class AttemptLimiter {
   constructor({ maxFails = 5, baseLockMs = 5 * 60_000, now = () => Date.now() } = {}) {
@@ -40,4 +67,4 @@ class AttemptLimiter {
   success() { this.fails = 0; this.lockouts = 0; this.lockedUntil = 0; }
 }
 
-module.exports = { hashPassword, verifyPassword, AttemptLimiter };
+module.exports = { hashPassword, verifyPassword, AttemptLimiter, totpAt, verifyTotp };
