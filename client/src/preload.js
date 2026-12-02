@@ -1,7 +1,7 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
 
-const CHANNELS = ['state', 'timer', 'notice', 'staff', 'config', 'consent', 'remote-bar'];
+const CHANNELS = ['state', 'timer', 'notice', 'staff', 'config', 'consent', 'remote-bar', 'elevation-decision'];
 
 contextBridge.exposeInMainWorld('lpc', {
   on(channel, cb) {
@@ -20,4 +20,14 @@ contextBridge.exposeInMainWorld('lpc', {
   endMaintenance: () => ipcRenderer.invoke('end-maintenance'),
   remoteConsent: (allow) => ipcRenderer.invoke('remote-consent', !!allow),
   remoteStop: () => ipcRenderer.invoke('remote-stop'),
+  // V1 Verification & Elevation
+  openVerify: () => ipcRenderer.invoke('open-verify'),
+  closeVerify: () => ipcRenderer.invoke('close-verify'),
+  pickInstaller: () => ipcRenderer.invoke('pick-installer'),
+  fileInfo: (filePath) => ipcRenderer.invoke('file-info', filePath),
+  listDevApps: () => ipcRenderer.invoke('list-dev-apps'),
+  launchDevApp: (filePath) => ipcRenderer.invoke('launch-dev-app', filePath),
+  requestElevation: (payload) => ipcRenderer.invoke('request-elevation', payload),
+  verifyStaffCode: (payload) => ipcRenderer.invoke('verify-staff-code', payload),
+  verifyWindows: (payload) => ipcRenderer.invoke('verify-windows', payload),
 });
