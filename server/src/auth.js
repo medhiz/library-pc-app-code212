@@ -3,7 +3,7 @@
  * Google OAuth 2.0 (authorization-code flow, server side) + cookie sessions.
  * No third-party auth library: the ID token is received directly from Google's
  * token endpoint over TLS, so per Google's docs its claims can be trusted after
- * checking iss / aud / exp.
+ * checking iss / aud / exp / email_verified.
  */
 const crypto = require('crypto');
 const express = require('express');
@@ -30,15 +30,12 @@ function cookieStr(name, value, { maxAge, secure, path = '/' }) {
 }
 
 function safeNext(next) {
-  // Only allow local paths to avoid open redirects.
   return typeof next === 'string' && /^\/(?!\/)[\w\-./?=&%]*$/.test(next) ? next : '/r';
 }
 
 function createAuth({ config, library, db }) {
   const secure = config.publicUrl.startsWith('https://');
   const sign = (v) => crypto.createHmac('sha256', config.sessionSecret).update(v).digest('base64url');
-
-  // Only a SHA-256 of the cookie value is stored, so a database leak doesn't hand out logins.
   const hashToken = (t) => crypto.createHash('sha256').update(t).digest('hex');
 
   async function createSession(res, userId) {
@@ -56,22 +53,17 @@ function createAuth({ config, library, db }) {
     return row ? library.getUser(row.user_id) : null;
   }
 
-  /**
-   * Staff role: { role: 'superadmin' | 'admin', permissions: [...] } or null for patrons.
-   * ADMIN_EMAILS (server settings) are always super admins; others are added in the dashboard (Staff tab).
-   */
   function roleOf(user) {
     if (!user || !user.email) return null;
     const email = String(user.email).toLowerCase();
     if (config.adminEmails.includes(email)) return { role: 'superadmin', permissions: [], fixed: true };
     const m = library.staffMember && library.staffMember(email);
     if (m) return { role: m.role, permissions: m.role === 'superadmin' ? [] : m.permissions };
-    if (config.devLogin && config.adminEmails.length === 0) return { role: 'superadmin', permissions: [], fixed: true }; // local testing convenience
+    if (config.devLogin && config.adminEmails.length === 0) return { role: 'superadmin', permissions: [], fixed: true };
     return null;
   }
   function isAdmin(user) { return !!roleOf(user); }
   function isSuper(user) { const r = roleOf(user); return !!r && r.role === 'superadmin'; }
-  /** May this staff member do it? Super admins may do everything. */
   function can(user, perm) {
     const r = roleOf(user);
     if (!r) return false;
@@ -79,7 +71,6 @@ function createAuth({ config, library, db }) {
     return perm !== 'superadmin' && r.permissions.includes(perm);
   }
 
-  /** Attach req.user. Pages redirect to sign-in, APIs get 401. */
   function requireUser(req, res, next) {
     userFromReq(req).then((u) => {
       if (u) { req.user = u; return next(); }
@@ -143,8 +134,7 @@ function createAuth({ config, library, db }) {
       if (!['accounts.google.com', 'https://accounts.google.com'].includes(claims.iss)) throw new Error('bad iss');
       if (claims.aud !== config.googleClientId) throw new Error('bad aud');
       if (claims.exp * 1000 < Date.now()) throw new Error('expired token');
-      if (!claims.email || claims.email_verified === false) throw new Error('email not verified');
-      // Data minimization: only the email and name are kept (no Google ID, no profile photo).
+      if (!claims.email || claims.email_verified !== true) throw new Error('email not verified');
       const user = await library.upsertUser({ email: claims.email, name: claims.name });
       await createSession(res, user.id);
       res.redirect(safeNext(next));

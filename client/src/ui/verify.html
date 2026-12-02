@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>Request Admin Approval – code212</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 18px 20px; font: 14px/1.45 "Segoe UI", system-ui, sans-serif; color: #141a2e; background: #f6f5f1; }
+    h1 { margin: 0 0 4px; font-size: 20px; color: #2a2168; }
+    h2 { margin: 14px 0 8px; font-size: 14px; text-transform: uppercase; letter-spacing: .05em; color: #596075; }
+    .muted { color: #596075; font-size: 13px; margin: 0 0 10px; }
+    .card { background: #fff; border: 1px solid #e5e2d9; border-radius: 14px; padding: 14px 16px; margin-bottom: 12px; }
+    .devlist { display: flex; flex-wrap: wrap; gap: 8px; }
+    .devbtn { padding: 8px 14px; border-radius: 10px; border: 1px solid #3b2f80; background: #ece9fb; color: #2a2168; font: 600 13px "Segoe UI", sans-serif; cursor: pointer; }
+    .devbtn:hover { background: #3b2f80; color: #fff; }
+    .row { display: flex; gap: 8px; align-items: center; }
+    input, textarea, select { font: inherit; width: 100%; padding: 8px 10px; border: 1px solid #d3cfc3; border-radius: 9px; background: #fff; color: #141a2e; }
+    label { display: block; font-size: 12.5px; color: #596075; margin: 8px 0 4px; font-weight: 600; }
+    label.check { display: flex; gap: 8px; align-items: center; color: #141a2e; font-weight: 500; margin: 10px 0; }
+    label.check input { width: auto; }
+    .btn { padding: 9px 15px; border-radius: 10px; border: 1px solid #3b2f80; background: #3b2f80; color: #fff; font: 600 13.5px "Segoe UI", sans-serif; cursor: pointer; white-space: nowrap; }
+    .btn:hover { background: #2a2168; }
+    .btn.sec { background: #fff; color: #141a2e; border-color: #d3cfc3; }
+    .btn:disabled { opacity: .5; cursor: not-allowed; }
+    .finfo { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: #f2f0ea; font-size: 12.5px; word-break: break-all; }
+    .ok { color: #15803d; font-weight: 700; }
+    .warn { color: #b42318; font-weight: 700; }
+    .tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+    .tabs button { flex: 1; padding: 8px; border-radius: 9px; border: 1px solid #d3cfc3; background: #f2f0ea; color: #596075; font: 600 13px "Segoe UI", sans-serif; cursor: pointer; }
+    .tabs button.on { background: #3b2f80; border-color: #3b2f80; color: #fff; }
+    .qrbox { width: 170px; height: 170px; margin: 10px auto; padding: 8px; background: #fff; border: 1px solid #d3cfc3; border-radius: 12px; display: grid; place-items: center; }
+    .qrbox img { width: 100%; height: 100%; display: block; }
+    .status { margin-top: 10px; padding: 10px 12px; border-radius: 10px; font-weight: 600; background: #ece9fb; color: #2a2168; }
+    .status.err { background: #fdeceb; color: #b42318; }
+    .status.done { background: #e6f5eb; color: #15803d; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <h1>Install App or Request Admin Rights</h1>
+  <p class="muted">Launch a pre-approved lab tool directly, or ask staff to approve an installer (<code>.exe</code>/<code>.msi</code>) or dev tool (XAMPP, VMware, etc.).</p>
+
+  <section class="card" id="devCard" hidden>
+    <h2 style="margin-top:0">Pre-Approved Lab Dev Tools (Instant Launch)</h2>
+    <div class="devlist" id="devList"></div>
+  </section>
+
+  <section class="card">
+    <h2 style="margin-top:0">1. What do you want to run or install?</h2>
+    <div class="row">
+      <input id="filePath" placeholder="Optional: choose an .exe or .msi installer…" readonly>
+      <button type="button" class="btn sec" id="browseBtn">Browse…</button>
+      <button type="button" class="btn sec" id="clearFileBtn" hidden>Clear</button>
+    </div>
+    <div class="finfo" id="fileInfoBox" hidden></div>
+    <label>Reason (for staff)
+      <input id="reason" maxlength="300" placeholder="e.g. Need to start XAMPP Apache/MySQL or install Python 3.12">
+    </label>
+  </section>
+
+  <section class="card">
+    <h2 style="margin-top:0">2. Staff Verification Method</h2>
+    <div class="tabs" id="vtabs">
+      <button type="button" data-vtab="remote" class="on">Dashboard / Passkey QR</button>
+      <button type="button" data-vtab="code">One-Time / TOTP Code</button>
+      <button type="button" data-vtab="win">Windows / AD / LAPS</button>
+    </div>
+
+    <div id="vtab-remote">
+      <p class="muted">Send a live approval request to the Admin Dashboard, or let a staff member scan the QR code with their phone Passkey.</p>
+      <button type="button" class="btn" id="sendReqBtn">Send Approval Request to Staff</button>
+      <div id="qrWrap" hidden>
+        <div class="qrbox" id="qrBox"></div>
+        <p class="muted" style="text-align:center" id="qrHint">Waiting for staff approval in the dashboard or via Passkey scan…</p>
+      </div>
+    </div>
+
+    <form id="vtab-code" hidden>
+      <p class="muted">Staff: enter a 6-digit One-Time Code from the dashboard or this PC's 30-second offline TOTP.</p>
+      <input id="vCode" type="password" autocomplete="off" placeholder="6-digit staff code or TOTP">
+      <label class="check"><input type="checkbox" id="vCodeKeep"> Keep installed app permanently (unchecked = remove after session)</label>
+      <button class="btn">Verify &amp; Approve</button>
+    </form>
+
+    <form id="vtab-win" hidden>
+      <p class="muted">Staff: verify with local Windows Admin, <b>Windows LAPS</b> password, or <b>Active Directory</b> credentials.</p>
+      <label>Windows Username<input id="vWinUser" autocomplete="off" placeholder="e.g. LibraryAdmin or UNI\tech"></label>
+      <label>Password<input id="vWinPw" type="password" autocomplete="off" placeholder="Admin / LAPS / AD password"></label>
+      <label class="check"><input type="checkbox" id="vWinKeep"> Keep installed app permanently (unchecked = remove after session)</label>
+      <button class="btn">Verify &amp; Run</button>
+    </form>
+
+    <div class="status" id="statusBox" hidden></div>
+  </section>
+
+  <div class="row" style="justify-content:flex-end">
+    <button type="button" class="btn sec" id="closeBtn">Close</button>
+  </div>
+  <script src="verify.js"></script>
+</body>
+</html>

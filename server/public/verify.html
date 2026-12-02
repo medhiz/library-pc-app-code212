@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#3b2f80">
+  <title>Staff Verification – code212</title>
+  <link rel="icon" href="/assets/icon.svg">
+  <link rel="stylesheet" href="/assets/app.css">
+  <style>
+    .card { max-width: 560px; }
+    .badge-staff { display: inline-block; font-size: .72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--accent); background: var(--accent-soft); padding: 4px 10px; border-radius: 99px; margin-bottom: 10px; }
+    .meta-box { background: var(--surface-2); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin: 12px 0 16px; font-size: .92rem; }
+    .meta-row { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+    .meta-row:last-child { border-bottom: 0; }
+    .meta-row span:first-child { color: var(--muted); flex: none; }
+    .meta-row b, .meta-row code { text-align: right; word-break: break-all; }
+    .hash { font: 12px/1.4 ui-monospace, Consolas, monospace; color: var(--muted); }
+    .trust-ok { color: var(--ok); font-weight: 700; }
+    .trust-warn { color: var(--danger); font-weight: 700; }
+    .btn.passkey { background: #15803d; border-color: #15803d; color: #fff; }
+    .btn.passkey:hover { background: #166534; border-color: #166534; }
+    .done { text-align: center; padding: 18px 0; }
+    .done .big { font-size: 52px; line-height: 1; margin-bottom: 10px; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="lpcMark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4a3a9e"/><stop offset="1" stop-color="#2a2168"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#lpcMark)"/><text x="16" y="15.5" text-anchor="middle" font-family="'Segoe UI', system-ui, Arial, sans-serif" font-weight="800" font-size="10.5" fill="#fff">&lt;/&gt;</text><text x="16" y="25.5" text-anchor="middle" font-family="'Segoe UI', system-ui, Arial, sans-serif" font-weight="800" font-size="9" letter-spacing=".5" fill="#d44fa8">212</text></svg>
+      code212 Computers
+    </div>
+    <div id="view"><div class="spinner" role="status" aria-label="Loading"></div></div>
+  </main>
+
+  <script>
+  (function () {
+    'use strict';
+    const $ = (s) => document.querySelector(s);
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const reqId = decodeURIComponent((location.pathname.match(/^\/verify\/([^/]+)/) || [])[1] || '');
+    let reqData = null;
+    let passkeys = [];
+
+    function b64uToBytes(s) {
+      const pad = '='.repeat((4 - (s.length % 4)) % 4);
+      const raw = atob((s + pad).replace(/-/g, '+').replace(/_/g, '/'));
+      return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+    }
+    function bytesToB64u(buf) {
+      const bytes = new Uint8Array(buf);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
+
+    async function api(method, url, body) {
+      const r = await fetch(url, {
+        method, credentials: 'same-origin',
+        headers: body ? { 'Content-Type': 'application/json' } : {},
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      if (r.status === 401) { location.href = `/auth/google?next=${encodeURIComponent(location.pathname)}`; throw new Error('signin'); }
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.message || `Error ${r.status}`);
+      return d;
+    }
+
+    function showErr(msg) {
+      const box = $('#errBox');
+      if (box) { box.textContent = msg; box.hidden = false; }
+      else $('#view').innerHTML = `<div class="alert error">${esc(msg)}</div><a class="btn secondary" href="/admin/">Open Dashboard</a>`;
+    }
+
+    async function load() {
+      if (!reqId) return showErr('Missing verification request ID.');
+      try {
+        [reqData, passkeys] = await Promise.all([
+          api('GET', `/api/admin/elevations/${encodeURIComponent(reqId)}`),
+          api('GET', '/api/admin/passkeys').catch(() => []),
+        ]);
+      } catch (e) {
+        if (e.message !== 'signin') showErr(e.message);
+        return;
+      }
+      render();
+    }
+
+    function render() {
+      const ev = reqData;
+      if (ev.status !== 'pending') {
+        const icon = ev.status === 'approved' ? '✅' : ev.status === 'denied' ? '⛔' : '⌛';
+        $('#view').innerHTML = `<div class="done"><div class="big">${icon}</div>
+          <h1>Request ${esc(ev.status)}</h1>
+          <p class="muted">${ev.decidedBy ? `Handled by <b>${esc(ev.decidedBy)}</b>${ev.method ? ` (${esc(ev.method)})` : ''}.` : 'This request is no longer active.'}</p>
+          <a class="btn secondary" href="/admin/">Open Dashboard</a></div>`;
+        return;
+      }
+
+      const isStaffUnlock = ev.kind === 'staff_unlock';
+      const title = isStaffUnlock ? `Staff unlock on ${ev.pcName}` : `Approval request on ${ev.pcName}`;
+      const who = ev.user ? `${ev.user.name || ev.user.email} (${ev.user.email})` : (isStaffUnlock ? 'Lock screen Staff button' : 'Guest session');
+      const sigHtml = ev.fileName
+        ? (ev.trusted ? `<span class="trust-ok">✓ Verified: ${esc(ev.publisher || 'Signed')}</span>`
+          : (ev.publisher ? `<span class="trust-warn">⚠ Untrusted signature: ${esc(ev.publisher)}</span>` : '<span class="trust-warn">⚠ Unsigned executable</span>'))
+        : '';
+
+      const modeSelect = isStaffUnlock
+        ? `<label>Action on ${esc(ev.pcName)}
+             <select id="mode">
+               <option value="maintenance">Maintenance mode (wipe when finished)</option>
+               <option value="install_mode">Install mode (keep installed apps, no wipe)</option>
+               <option value="admin_switch">Switch to Windows Admin account</option>
+             </select>
+           </label>
+           <label id="minWrap">Duration (minutes)
+             <select id="minutes"><option value="15">15 min</option><option value="30" selected>30 min</option><option value="60">1 hour</option><option value="120">2 hours</option></select>
+           </label>`
+        : `<label>Approval level
+             <select id="mode">
+               ${ev.filePath ? '<option value="run_file_temp">Run this file once (wipe after session)</option><option value="run_file_keep">Run this file once (keep permanently)</option>' : ''}
+               <option value="temp_admin">Temporary elevated window (XAMPP / VMware / tools)</option>
+             </select>
+           </label>
+           <label id="minWrap" ${ev.filePath ? 'hidden' : ''}>Window duration (minutes)
+             <select id="minutes"><option value="10">10 min</option><option value="15" selected>15 min</option><option value="30">30 min</option><option value="60">1 hour</option></select>
+           </label>`;
+
+      const canPasskey = passkeys.length > 0 && window.PublicKeyCredential && navigator.credentials;
+
+      $('#view').innerHTML = `
+        <span class="badge-staff">Staff verification</span>
+        <h1>${esc(title)}</h1>
+        <div class="meta-box">
+          <div class="meta-row"><span>Computer</span><b>${esc(ev.pcName)}${ev.zone ? ` · ${esc(ev.zone)}` : ''}</b></div>
+          <div class="meta-row"><span>Requested by</span><b>${esc(who)}</b></div>
+          ${ev.fileName ? `<div class="meta-row"><span>File</span><b>${esc(ev.fileName)}</b></div>` : ''}
+          ${ev.filePath ? `<div class="meta-row"><span>Path</span><code>${esc(ev.filePath)}</code></div>` : ''}
+          ${sigHtml ? `<div class="meta-row"><span>Signature</span><span>${sigHtml}</span></div>` : ''}
+          ${ev.fileSha256 ? `<div class="meta-row"><span>SHA-256</span><span class="hash">${esc(ev.fileSha256)}</span></div>` : ''}
+          ${ev.reason ? `<div class="meta-row"><span>Reason</span><b>${esc(ev.reason)}</b></div>` : ''}
+        </div>
+        ${modeSelect}
+        <label>Note (optional)<input id="note" maxlength="200" placeholder="Reason or instruction shown on the PC"></label>
+        <div class="alert error" id="errBox" hidden></div>
+        ${canPasskey
+          ? '<button class="btn passkey" id="btnPasskey" type="button">🔐 Verify with Passkey &amp; Approve</button>'
+          : '<p class="muted small">Tip: register a Passkey in the <a href="/admin/">Admin Dashboard</a> for biometric fingerprint/FaceID approval.</p>'}
+        <button class="btn ${canPasskey ? 'secondary' : ''}" id="btnApprove" type="button">Approve with Staff Account</button>
+        <button class="btn danger" id="btnDeny" type="button">Deny Request</button>`;
+
+      const modeEl = $('#mode');
+      const minWrap = $('#minWrap');
+      modeEl.onchange = () => {
+        if (!minWrap) return;
+        const v = modeEl.value;
+        minWrap.hidden = v === 'admin_switch' || v === 'run_file_temp' || v === 'run_file_keep';
+      };
+
+      const payload = (decision) => {
+        const v = modeEl.value;
+        let mode = v;
+        let keepApp = false;
+        if (v === 'run_file_temp') { mode = 'run_file'; keepApp = false; }
+        else if (v === 'run_file_keep') { mode = 'run_file'; keepApp = true; }
+        else if (v === 'install_mode') { mode = 'maintenance'; keepApp = true; }
+        return { decision, mode, minutes: Number($('#minutes')?.value || 15), keepApp, note: $('#note').value.trim() };
+      };
+
+      async function submit(decision, usePasskey) {
+        $('#errBox').hidden = true;
+        document.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+        try {
+          const body = payload(decision);
+          if (usePasskey) {
+            const opts = await api('POST', `/api/admin/elevations/${encodeURIComponent(ev.id)}/passkey/options`);
+            const cred = await navigator.credentials.get({
+              publicKey: {
+                ...opts,
+                challenge: b64uToBytes(opts.challenge),
+                allowCredentials: (opts.allowCredentials || []).map((c) => ({ ...c, id: b64uToBytes(c.id) })),
+              },
+            });
+            body.passkeyResponse = {
+              id: cred.id,
+              response: {
+                clientDataJSON: bytesToB64u(cred.response.clientDataJSON),
+                authenticatorData: bytesToB64u(cred.response.authenticatorData),
+                signature: bytesToB64u(cred.response.signature),
+              },
+            };
+          }
+          reqData = await api('POST', `/api/admin/elevations/${encodeURIComponent(ev.id)}/decide`, body);
+          render();
+        } catch (e) {
+          document.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+          if (e.message !== 'signin') showErr(e.message || 'Verification cancelled or failed.');
+        }
+      }
+
+      if ($('#btnPasskey')) $('#btnPasskey').onclick = () => submit('approved', true);
+      $('#btnApprove').onclick = () => submit('approved', false);
+      $('#btnDeny').onclick = () => submit('denied', false);
+    }
+
+    load();
+  })();
+  </script>
+</body>
+</html> 

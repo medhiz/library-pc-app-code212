@@ -38,7 +38,7 @@ const DEFAULT_SETTINGS = {
   history_days: '365',          // delete session history, logs and inactive accounts older than this; 0 = keep
   lock_message: 'Scan the QR code with your phone to get a computer.',
   auto_update: '1',             // PCs update the app themselves to the newest installer when they are free
-  security_level: 'high',       // 'high' = full lockdown; 'low' = patrons may use Task Manager/Settings/etc. (still can't install apps or remove the app)
+  security_level: 'high',       // 'high' = full lockdown; 'low' = patrons may use Task Manager/Settings/etc.
 };
 
 const SETTING_KEYS = {
@@ -52,11 +52,6 @@ const SETTING_KEYS = {
   manageAdminPassword: 'manage_admin_password', adminAccount: 'admin_account',
   taskManager: 'task_manager', autoUpdate: 'auto_update', securityLevel: 'security_level',
 };
-// Live screen view / remote control from the dashboard:
-//   ask    – during a patron's session the patron must allow it on the PC (default)
-//   notify – no question, but the PC always shows a red "staff can see this screen" bar
-//   silent – no question and no bar: the person at the PC is not told (disclose this in your posted policy)
-//   off    – disabled
 const REMOTE_VIEW = ['ask', 'notify', 'silent', 'off'];
 const BOOLEAN_SETTINGS = new Set(['walkupEnabled', 'extensionEnabled', 'queueEnabled', 'installPage', 'activityTracking', 'manageAdminPassword', 'taskManager', 'autoUpdate']);
 
@@ -138,13 +133,13 @@ class Library extends EventEmitter {
       lockMessage: String(s.lock_message || ''),
       remoteView: REMOTE_VIEW.includes(s.remote_view) ? s.remote_view : 'ask',
       installPage: s.install_page !== '0',
-      activityTracking: s.activity_tracking === '1',       // record app + website names (off unless turned on)
+      activityTracking: s.activity_tracking === '1',
       activityDays: clampInt(s.activity_days, 1, 365, 30),
-      manageAdminPassword: s.manage_admin_password === '1', // the service sets + rotates the PCs' admin password (shown to admins)
-      taskManager: s.task_manager !== '0',                 // patrons may open Task Manager (Library PC itself can't be ended)
-      autoUpdate: s.auto_update !== '0',                   // PCs update the app themselves when free
-      securityLevel: s.security_level === 'low' ? 'low' : 'high', // how locked down the patron desktop is
-      adminAccount: String(s.admin_account || '').trim().slice(0, 20),  // '' = the PC's only enabled admin account // public /install page with the PC installer (on unless turned off)
+      manageAdminPassword: s.manage_admin_password === '1',
+      taskManager: s.task_manager !== '0',
+      autoUpdate: s.auto_update !== '0',
+      securityLevel: s.security_level === 'low' ? 'low' : 'high',
+      adminAccount: String(s.admin_account || '').trim().slice(0, 20),
     };
   }
 
@@ -176,9 +171,7 @@ class Library extends EventEmitter {
     });
   }
 
-  // ---------------------------------------------------------------- uninstall code (super admin)
-  // A code staff can type in the staff-password box at a PC to remove the Library PC software, even with no
-  // connection to the server. The code is stored on each PC (as a hash) so it works offline.
+  // ---------------------------------------------------------------- uninstall / access codes & background
   uninstallCode() { return String(this.raw.uninstall_code || ''); }
   setUninstallCode(code, actor) {
     return this.locked(async () => {
@@ -193,14 +186,9 @@ class Library extends EventEmitter {
     });
   }
 
-  // Two offline codes typed in the lock-screen Staff box. They never remove the app (unlike the uninstall code):
-  //   guest code  -> a name form, then a local guest session (works while the server is down; logged and synced)
-  //   admin code  -> switch to the Windows admin account
-  // Synced to every PC (clientState) and kept as a local hash on the PC so they work with no connection.
   guestCode() { return String(this.raw.guest_code || ''); }
   adminCode() { return String(this.raw.admin_code || ''); }
 
-  // A background image for the PC lock screen (asset id). Shown behind the corner button when a PC is free.
   lockBackground() { return String(this.raw.lock_background || ''); }
   setLockBackground(assetId, actor) {
     return this.locked(async () => {
@@ -215,18 +203,20 @@ class Library extends EventEmitter {
     });
   }
 
-  /** A PC reports that someone is removing Library PC (dashboard, uninstall code, or the Windows uninstaller). */
   async reportUninstall(pcId, by) {
     const pc = await this.getPc(pcId).catch(() => null);
     await this.audit(`${pcId} (pc)`, 'app.uninstall_attempt', String(by || '').slice(0, 80));
     this.fire('app-alert', { pcId, pcName: pc ? pc.name : pcId, zone: pc ? pc.location || '' : '', by: String(by || '').slice(0, 80), at: this.now() });
   }
+
   setAccessCode(which, code, actor) {
     const key = which === 'admin' ? 'admin_code' : 'guest_code';
     return this.locked(async () => {
       const c = String(code ?? '').trim().slice(0, 40);
       if (c && c.length < 4) throw new AppError('bad_request', 'The code must be at least 4 characters (or empty to turn it off).');
-      if (c && (c === this.uninstallCode() || c === (which === 'admin' ? this.guestCode() : this.adminCode()))) throw new AppError('bad_request', 'That code is already used for something else. Pick a different one.');
+      if (c && (c === this.uninstallCode() || c === (which === 'admin' ? this.guestCode() : this.adminCode()))) {
+        throw new AppError('bad_request', 'That code is already used for something else. Pick a different one.');
+      }
       await this.db.run('INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [key, c]);
       this.raw[key] = c;
       await this.audit(actor, `${key}.set`, c ? 'set/changed' : 'cleared');
@@ -236,7 +226,6 @@ class Library extends EventEmitter {
     });
   }
 
-  /** Remove the Library PC software from a PC from the dashboard. */
   removeLibraryPc(pcId, actor) {
     return this.locked(async () => {
       const pc = await this.mustPc(pcId);
@@ -282,7 +271,6 @@ class Library extends EventEmitter {
     return minutes;
   }
 
-  /** Daily limits for one patron: their own override if staff set one, else the library-wide setting. */
   limitsFor(user) {
     const s = this.settings();
     const pick = (own, dflt) => (own === null || own === undefined ? dflt : own);
@@ -360,7 +348,6 @@ class Library extends EventEmitter {
     });
   }
 
-  /** A PC's WebSocket connected (after device-token authentication) or disconnected. */
   async setOnline(id, online, version = null) {
     if (online) this.online.set(id, true);
     else this.online.delete(id);
@@ -408,16 +395,18 @@ class Library extends EventEmitter {
       tracking: s.activityTracking,
       taskManager: s.taskManager,
       securityLevel: s.securityLevel,
-      accounts: { manageAdmin: s.manageAdminPassword, adminAccount: s.adminAccount }, // guest + admin account policy // the PC records app + website names (and says so on the lock screen)
-      uninstallCode: this.uninstallCode(), // typed in the staff box to remove Library PC (works offline)
-      guestCode: this.guestCode(), // typed in the staff box: name form -> local guest session (works offline)
-      adminCode: this.adminCode(), // typed in the staff box: switch to the Windows admin account (works offline)
-      sessionMinutes: s.sessionMinutes, // how long a guest-code session lasts when the server is unreachable
-      lockBackground: this.lockBackground() ? `${this.publicUrl}/api/map/asset/${this.lockBackground()}` : null, // admin-chosen lock-screen background
-      update: (s.autoUpdate && this.latestInstaller) ? this.latestInstaller : null, // { version, url, sha256 } – the PC updates itself when free
-      devices: this.deviceWatchList(st.pc), // the library's own peripherals this PC must watch
+      accounts: { manageAdmin: s.manageAdminPassword, adminAccount: s.adminAccount },
+      totpSecret: await this.ensurePcTotp(id),
+      approvedDevApps: this.approvedDevApps(),
+      uninstallCode: this.uninstallCode(),
+      guestCode: this.guestCode(),
+      adminCode: this.adminCode(),
+      sessionMinutes: s.sessionMinutes,
+      lockBackground: this.lockBackground() ? `${this.publicUrl}/api/map/asset/${this.lockBackground()}` : null,
+      update: (s.autoUpdate && this.latestInstaller) ? this.latestInstaller : null,
+      devices: this.deviceWatchList(st.pc),
       serverTime: t,
-      show: this.showFor(id), // a synchronized image / audio / video show, or null
+      show: this.showFor(id),
       qrUrl: null,
       session: null,
       reservation: null,
@@ -425,7 +414,6 @@ class Library extends EventEmitter {
     };
     if (st.state === 'free' || st.state === 'reserved') out.qrUrl = this.pcQrUrl(id);
     if (st.exam) {
-      // Held for an exam: before the window show a countdown + keypad; once a candidate has started, open the exam.
       const open = !!(st.session && st.session.exam_id);
       out.exam = this.examPayload(st.exam, open ? 'open' : (t >= st.exam.starts_at ? 'ready' : 'waiting'), { session: open ? st.session : null });
     }
@@ -445,7 +433,6 @@ class Library extends EventEmitter {
   }
 
   // ---------------------------------------------------------------- device tokens & enrollment
-  // Every PC has its own random device token. Only its SHA-256 is stored; the token is shown once.
   async authenticateDevice(token) {
     if (typeof token !== 'string' || !/^lpc_[A-Za-z0-9_-]{40,}$/.test(token)) return null;
     return this.db.one('SELECT * FROM pcs WHERE token_hash = ?', [sha256(token)]);
@@ -457,7 +444,7 @@ class Library extends EventEmitter {
       const token = `lpc_${crypto.randomBytes(32).toString('base64url')}`;
       await this.db.run('UPDATE pcs SET token_hash = ?, token_created_at = ? WHERE id = ?', [sha256(token), this.now(), pcId]);
       await this.audit(actor, 'pc.token_issue', pcId);
-      this.fire('pc-revoked', pcId); // the old token's connection is dropped
+      this.fire('pc-revoked', pcId);
       this.fire('changed');
       return token;
     });
@@ -473,7 +460,6 @@ class Library extends EventEmitter {
     });
   }
 
-  /** A code an admin gives to the PC setup script; it can enroll up to maxUses PCs before it expires. */
   createEnrollmentCode({ hours = 24, maxUses = 250 } = {}, actor) {
     return this.locked(async () => {
       const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -501,7 +487,6 @@ class Library extends EventEmitter {
     });
   }
 
-  /** setup-pc.ps1: exchange an enrollment code for this PC's device token (re-enrolling rotates it). */
   enroll(code, { number, name, location }, from = '') {
     return this.locked(async () => {
       const t = this.now();
@@ -511,8 +496,6 @@ class Library extends EventEmitter {
       if (!(n > 0 && n < 100000)) throw new AppError('bad_request', 'Invalid PC number');
       await this.db.run('UPDATE enrollment_codes SET uses = uses + 1 WHERE id = ?', [row.id]);
       let pc = await this.db.one('SELECT * FROM pcs WHERE number = ?', [n]);
-      // A PC that already has a token can't be taken over with a code (that would knock the real PC offline).
-      // To re-install / re-image: staff first revoke its token ("Allow re-enrollment" in the dashboard).
       if (pc && pc.token_hash) throw new AppError('conflict', `${pc.name} (#${n}) is already enrolled. Revoke its device token in the dashboard first to enroll it again.`);
       if (!pc) {
         const id = `PC-${String(n).padStart(3, '0')}`;
@@ -577,7 +560,6 @@ class Library extends EventEmitter {
     });
   }
 
-  /** Staff sets this patron's own daily limits; null = back to the library-wide setting. */
   setUserLimits(userId, { dailyMaxSessions = null, dailyLimitMinutes = null }, actor) {
     return this.locked(async () => {
       const u = await this.getUser(userId);
@@ -592,11 +574,6 @@ class Library extends EventEmitter {
     });
   }
 
-  /**
-   * Delete a patron's personal data (privacy request, by the patron or by staff). The account (email, name),
-   * login cookies, place in line and notification endpoints are deleted; past sessions stay only as anonymous
-   * statistics (no link to a person).
-   */
   deleteUser(userId, actor) {
     return this.locked(async () => {
       const u = await this.getUser(userId);
@@ -605,8 +582,7 @@ class Library extends EventEmitter {
       if (st.session) await this.endSession(st.session.id, actor === u.email ? 'user' : 'admin', actor);
       if (st.reservation) await this.closeReservation(st.reservation.id, 'cancelled', actor);
       if (u.banned) throw new AppError('conflict', 'This account is blocked. Unblock it first if its data should be deleted (a block needs the email to work).');
-      await this.db.run('DELETE FROM users WHERE id = ?', [userId]); // sessions/reservations keep no link (ON DELETE SET NULL)
-      // The activity log mentions patrons by email; remove those mentions too.
+      await this.db.run('DELETE FROM users WHERE id = ?', [userId]);
       await this.db.run("UPDATE audit SET actor = 'deleted patron' WHERE actor = ?", [u.email]);
       await this.db.run("UPDATE audit SET detail = REPLACE(detail, ?, 'deleted patron') WHERE detail LIKE ?", [u.email, `%${u.email}%`]);
       await this.audit(actor === u.email ? 'patron (self)' : actor, 'user.delete', `account #${userId} deleted`);
@@ -615,7 +591,6 @@ class Library extends EventEmitter {
     });
   }
 
-  /** Everything staff need about one patron: account, limits, totals and session history. */
   async userDetail(userId) {
     const u = await this.getUser(userId);
     if (!u) throw new AppError('not_found', 'Unknown user');
@@ -705,7 +680,6 @@ class Library extends EventEmitter {
     return (await this.db.one('SELECT COUNT(*) n FROM sessions WHERE user_id = ? AND started_at >= ?', [userId, startOfLocalDay(this.now())])).n;
   }
 
-  /** PCs a patron may be given: online, enabled, not in maintenance, no reservation, no session. */
   async freeOnlinePcs() {
     const rows = await this.db.all(`
       SELECT p.* FROM pcs p
@@ -748,7 +722,7 @@ class Library extends EventEmitter {
 
       if (myQueue) return { existing: true, queued: true };
       await this.checkEligible(user);
-      await this.minutesFor(userId); // throws when closed
+      await this.minutesFor(userId);
       const free = await this.freeOnlinePcs();
       if (!free.length || waiting > 0) {
         if (!s.queueEnabled) throw new AppError('full', 'All computers are busy right now. Please try again in a few minutes.');
@@ -775,12 +749,10 @@ class Library extends EventEmitter {
                                  VALUES (?, ?, ?, 'pending', ?, ?, ?, ?, ?) RETURNING id`,
     [user.id, pc.id, await this.newCode(), minutes, t, t + s.arrivalMinutes * MIN, source, tk]);
     await this.audit(user.email, 'reservation.create', `${pc.id} ${minutes}min (${source})`);
-    // Announce on the TV screens: "Youssef -> B-07" (or the ticket number), so people find their PC.
     this.fire('assigned', { pcId: pc.id, pcName: pc.name, zone: pc.location || '', ticket: tk, firstName: firstName(user.name || ''), at: t });
     return r.id;
   }
 
-  /** Daily ticket numbers, shared by reservations and the waiting line (1, 2, 3 … from midnight). */
   async nextTicket() {
     const start = startOfLocalDay(this.now());
     const r = await this.db.one(`SELECT COALESCE(MAX(t), 0) m FROM (
@@ -802,7 +774,6 @@ class Library extends EventEmitter {
     if (f && f.lockedUntil > t) throw new AppError('locked', `Too many wrong codes. Try again in ${Math.ceil((f.lockedUntil - t) / 1000)} s.`);
     const digits = typeof code === 'string' && /^\d{6}$/.test(code);
     const r = await this.pendingReservationForPc(pcId);
-    // Exam PC (no normal reservation): accept the exam code once the window has started.
     const exam = r ? null : await this.examForPc(pcId, t);
     if (exam) {
       const open = t >= exam.starts_at && t < this.examWindowEnd(exam);
@@ -866,7 +837,6 @@ class Library extends EventEmitter {
       if (!h.open) throw new AppError('closed', `The library is closed. ${this.closedMessage(h)}`);
       let minutes = r.duration_min;
       let endsAt = t + minutes * MIN;
-      // Never past closing; a session cut short by closing runs right up to it.
       if (h.closeAt !== null && endsAt > h.closeAt - MIN) { endsAt = h.closeAt; minutes = Math.floor((endsAt - t) / MIN); }
       await this.db.run("UPDATE reservations SET status = 'started', closed_at = ? WHERE id = ?", [t, r.id]);
       const ins = await this.db.one('INSERT INTO sessions(reservation_id, user_id, pc_id, started_at, ends_at) VALUES (?, ?, ?, ?, ?) RETURNING id',
@@ -898,11 +868,6 @@ class Library extends EventEmitter {
     });
   }
 
-  /**
-   * A PC uploads the guest-code sessions it ran while the server was unreachable. They go straight into the
-   * history (ended), deduped by the PC's own offline_ref so a re-sync never doubles them. Each: { ref, name,
-   * startedAt, endsAt, endedAt }.
-   */
   recordOfflineSessions(pcId, list) {
     return this.locked(async () => {
       await this.mustPc(pcId);
@@ -1093,7 +1058,6 @@ class Library extends EventEmitter {
   }
 
   // ---------------------------------------------------------------- remote actions
-  /** Lock a PC now: ends its session or maintenance (the PC logs off and is wiped). */
   lockPc(pcId, actor) {
     return this.locked(async () => {
       const pc = await this.mustPc(pcId);
@@ -1104,10 +1068,6 @@ class Library extends EventEmitter {
     });
   }
 
-  /** Restart a PC (Windows reboot). Any session or maintenance ends first. */
-  // An admin / super admin scanned this PC's QR and chose the admin account: tell the PC to sign the guest out
-  // and turn auto-sign-in off, so the person can sign in to the Windows admin account. The guest returns when
-  // they sign out. Authorised by the admin's own Google account (no staff password needed).
   async goToAdminAccount(pcId, actor) {
     const pc = await this.mustPc(pcId);
     if (!this.online.has(pcId)) throw new AppError('pc_offline', 'This PC is offline.');
@@ -1131,10 +1091,6 @@ class Library extends EventEmitter {
   }
 
   // ---------------------------------------------------------------- statistics
-  /**
-   * Usage statistics for [from, to) in the server's local time:
-   * per day, per hour of day, busiest times (average PCs in use by weekday × hour), per PC, totals.
-   */
   async statsRange({ from, to }) {
     const t = this.now();
     const start = startOfLocalDay(from);
@@ -1154,7 +1110,7 @@ class Library extends EventEmitter {
       days.set(dayKey(d), { date: dayKey(d), sessions: 0, minutes: 0, patrons: new Set(), reservations: 0, noShows: 0, waitMs: 0, waits: 0, events: [] });
     }
     const byHour = Array.from({ length: 24 }, (_, h) => ({ hour: h, sessions: 0 }));
-    const occ = Array.from({ length: 7 }, () => new Array(24).fill(0)); // PC-minutes in use, Monday first
+    const occ = Array.from({ length: 7 }, () => new Array(24).fill(0));
     const perPc = new Map(pcs.map((p) => [p.id, { pcId: p.id, number: p.number, sessions: 0, minutes: 0 }]));
     const lengths = [];
     const patrons = new Set();
@@ -1172,7 +1128,6 @@ class Library extends EventEmitter {
       const pc = perPc.get(r.pc_id);
       if (pc) { pc.sessions++; pc.minutes += len / MIN; }
       if (r.ended_at) lengths.push(len / MIN);
-      // Spread the session over the hour buckets it covers.
       for (let a = r.started_at; a < stop;) {
         const d = new Date(a);
         const hourEnd = new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours() + 1).getTime();
@@ -1192,7 +1147,6 @@ class Library extends EventEmitter {
       if (day && w.closed_at) { day.waitMs += w.closed_at - w.created_at; day.waits++; }
     }
 
-    // Weekday × hour: average number of PCs in use (PC-minutes / 60 / number of such weekdays in range).
     const weekdayCount = new Array(7).fill(0);
     for (const k of days.keys()) { const [y, m, d] = k.split('-').map(Number); weekdayCount[(new Date(y, m - 1, d).getDay() + 6) % 7]++; }
     const busiest = occ.map((row, wd) => row.map((pcMinutes) => (weekdayCount[wd] ? +(pcMinutes / 60 / weekdayCount[wd]).toFixed(2) : 0)));
@@ -1231,7 +1185,7 @@ class Library extends EventEmitter {
       },
       daily: dayRows,
       byHour,
-      busiest, // [weekday Mon..Sun][hour 0..23] = average PCs in use
+      busiest,
       perPc: [...perPc.values()].map((p) => ({ ...p, minutes: Math.round(p.minutes), utilization: +(p.minutes / (openMinutesPerDay * dayRows.length) * 100).toFixed(1) })).sort((a, b) => a.number - b.number),
     };
   }
@@ -1288,7 +1242,6 @@ class Library extends EventEmitter {
                         WHERE q.status = 'waiting' ORDER BY q.id`);
   }
 
-  /** Give free PCs to the people waiting, first come first served. */
   processQueue() {
     return this.locked(async () => {
       for (let guard = 0; guard < 1000; guard++) {
@@ -1307,7 +1260,7 @@ class Library extends EventEmitter {
           await this.checkEligible(user);
           minutes = await this.minutesFor(user.id);
         } catch (e) {
-          if (e.code === 'closed') break; // closing logic clears the line
+          if (e.code === 'closed') break;
           await this.closeQueueEntry(entry.id, 'removed', e.message);
           continue;
         }
@@ -1327,7 +1280,6 @@ class Library extends EventEmitter {
     });
   }
 
-  /** "Extend" depends on whether anyone waits – refresh in-use PCs when that flips. */
   async afterQueueChange() {
     const n = await this.waitingCount();
     const flipped = this.lastWaiting === null || (this.lastWaiting === 0) !== (n === 0);
@@ -1336,7 +1288,6 @@ class Library extends EventEmitter {
   }
 
   // ---------------------------------------------------------------- scheduler
-  /** Runs every few seconds: no-shows, finished sessions, maintenance, opening hours, queue, retention. */
   tick() {
     return this.locked(async () => {
       const t = this.now();
@@ -1346,7 +1297,6 @@ class Library extends EventEmitter {
       for (const p of await this.db.all('SELECT id FROM pcs WHERE maintenance_until IS NOT NULL AND maintenance_until <= ?', [t])) {
         await this.endMaintenance(p.id, 'system', { notifyPc: false });
       }
-      // Exams: when a window ends (or an exam is cancelled), refresh its PCs so they leave exam mode.
       const liveNow = new Map((await this.liveExams(t)).map((e) => [e.id, e]));
       for (const [id, pcIds] of (this.liveExamCache || new Map())) {
         if (!liveNow.has(id)) for (const pid of pcIds) this.fire('pc', pid);
@@ -1380,17 +1330,17 @@ class Library extends EventEmitter {
     });
   }
 
-  /** Data minimization: drop what is no longer needed. */
   async housekeeping(t) {
     await this.db.run('DELETE FROM web_sessions WHERE expires_at < ?', [t]);
-    // Phone notification endpoints are only kept while the patron waits for / holds a reservation.
+    await this.db.run('DELETE FROM one_time_codes WHERE expires_at < ?', [t - 3600_000]);
+    await this.db.run("UPDATE elevation_requests SET status = 'expired', decided_at = ? WHERE status = 'pending' AND expires_at <= ?", [t, t]);
     await this.db.run(`DELETE FROM push_subscriptions ps WHERE ps.created_at < ?
       AND NOT EXISTS (SELECT 1 FROM queue q WHERE q.user_id = ps.user_id AND q.status = 'waiting')
       AND NOT EXISTS (SELECT 1 FROM reservations r WHERE r.user_id = ps.user_id AND r.status = 'pending')`, [t - 15 * MIN]);
     if (t - this.lastPurge < 6 * 3600_000) return;
     this.lastPurge = t;
     await this.db.run('DELETE FROM enrollment_codes WHERE expires_at < ?', [t - 30 * DAY]);
-    // App and website names are kept only activityDays (30 by default), whatever the history setting.
+    await this.db.run('DELETE FROM elevation_requests WHERE created_at < ?', [t - 30 * DAY]);
     const act = await this.db.run('DELETE FROM activity WHERE created_at < ?', [t - this.settings().activityDays * DAY]);
     if (act.rowCount) await this.audit('system', 'activity.purge', `${act.rowCount} app/site records older than ${this.settings().activityDays} days`);
     const days = this.settings().historyDays;
@@ -1414,7 +1364,6 @@ class Library extends EventEmitter {
     const t = this.now();
     const settings = this.settings();
     const h = this.hours(t);
-    // A handful of set-based queries instead of several per PC (200 PCs).
     const [pcRows, sessions, reservations] = await Promise.all([
       this.listPcs(),
       this.db.all('SELECT s.*, u.email, u.name AS user_name FROM sessions s LEFT JOIN users u ON u.id = s.user_id WHERE s.ended_at IS NULL'),
@@ -1453,10 +1402,11 @@ class Library extends EventEmitter {
     for (const p of pcs) counts[p.state] = (counts[p.state] || 0) + 1;
     const layout = await this.db.one('SELECT id, updated_at FROM layouts WHERE active');
     const pendingDevices = (await this.db.one("SELECT COUNT(*) n FROM device_requests WHERE status = 'pending'")).n;
+    const pendingElevations = (await this.db.one("SELECT COUNT(*) n FROM elevation_requests WHERE status = 'pending' AND expires_at > ?", [t])).n;
     return {
       serverTime: t, settings, counts, pcs, stats: await this.stats(),
       queue: await this.queueList(), hours: { ...h, message: h.open ? '' : this.closedMessage(h) },
-      layout: layout ? { id: layout.id, updatedAt: layout.updated_at } : null, pendingDevices,
+      layout: layout ? { id: layout.id, updatedAt: layout.updated_at } : null, pendingDevices, pendingElevations,
       accountEvents: await this.recentAccountEvents(),
       latestVersion: this.latestInstaller ? this.latestInstaller.version : null,
     };
@@ -1472,7 +1422,6 @@ class Library extends EventEmitter {
     const uniqueUsers = (await one('SELECT COUNT(DISTINCT user_id) n FROM sessions WHERE started_at >= ? AND user_id IS NOT NULL', [start])).n;
     const queued = (await one('SELECT COUNT(*) n FROM queue WHERE created_at >= ?', [start])).n;
     const avgWait = (await one("SELECT AVG(closed_at - created_at) a FROM queue WHERE created_at >= ? AND status = 'assigned'", [start])).a;
-    // Sessions started per hour, in the server's local time.
     const hours = new Map();
     for (const r of await this.db.all('SELECT started_at FROM sessions WHERE started_at >= ?', [start])) {
       const hr = new Date(r.started_at).getHours();
@@ -1482,10 +1431,6 @@ class Library extends EventEmitter {
     return { sessionsToday, avgMinutes: avg ? Math.round(avg / MIN) : 0, noShows, reservations, uniqueUsers, queued, avgWaitMinutes: avgWait ? Math.round(avgWait / MIN) : 0, byHour };
   }
 
-  /**
-   * Activity feed: sign-ins and sign-outs of patrons, and peripherals unplugged or plugged back in during a session.
-   * Newest first. Each item links to its session (open it for the websites and apps it used).
-   */
   async activityFeed({ limit = 200 } = {}) {
     const n = Math.min(500, Math.max(1, Number(limit) || 200));
     const sessions = await this.db.all(`
@@ -1525,7 +1470,6 @@ class Library extends EventEmitter {
       WHERE ${where.join(' AND ')} ORDER BY s.started_at DESC LIMIT ? OFFSET ?`, [...args, limit, offset]);
   }
 
-  /** Who used one PC, newest first (dashboard: PC dialog). Kept as long as the history retention allows. */
   async pcHistory(pcId, { limit = 50 } = {}) {
     await this.mustPc(pcId);
     const rows = await this.db.all(`
@@ -1542,7 +1486,6 @@ class Library extends EventEmitter {
     })) };
   }
 
-  /** Peripherals unplugged / plugged back in during these sessions: Map(sessionId -> [{ kind, name, status, at }]). */
   async deviceEventsBySession(ids) {
     const out = new Map();
     const list = [...new Set(ids.map(Number).filter(Boolean))];
@@ -1600,5 +1543,6 @@ require('./library-staff')(Library, AppError);
 require('./library-exams')(Library, AppError);
 require('./library-apps')(Library, AppError);
 require('./library-show')(Library, AppError);
+require('./library-verify')(Library, AppError);
 
 module.exports = { Library, AppError, DEFAULT_SETTINGS, sha256 };

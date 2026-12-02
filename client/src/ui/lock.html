@@ -2,9 +2,21 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: http: https:; media-src 'self' http: https:; style-src 'self'; script-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: http: https:; media-src 'self' http: https:; style-src 'self' 'unsafe-inline'; script-src 'self'">
   <title>code212</title>
   <link rel="stylesheet" href="lock.css">
+  <style>
+    dialog#staff { width: 430px; max-width: 92vw; }
+    .stabs { display: flex; gap: 6px; margin: 10px 0 12px; }
+    .stabs button { flex: 1; padding: 7px 8px; font: 600 12.5px "Segoe UI", sans-serif; border-radius: 8px; border: 1px solid #d3cfc3; background: #f6f5f1; color: #596075; cursor: pointer; }
+    .stabs button.on { background: #3b2f80; border-color: #3b2f80; color: #fff; }
+    .sqr { width: 190px; height: 190px; margin: 10px auto; padding: 8px; border: 1px solid #d3cfc3; border-radius: 12px; background: #fff; display: grid; place-items: center; }
+    .sqr img { width: 100%; height: 100%; display: block; }
+    .staff-pane[hidden] { display: none !important; }
+    dialog .row { flex-wrap: wrap; }
+    dialog .row button.secondary { background: #fff; color: #141a2e; border-color: #d3cfc3; }
+    #staffErr.ok { color: #15803d; }
+  </style>
 </head>
 <body>
   <header>
@@ -16,7 +28,6 @@
   </header>
 
   <main id="main">
-    <!-- Ready: QR + code entry -->
     <section class="panel qrpanel" id="qrPanel">
       <h2 id="qrTitle">Scan to use this computer</h2>
       <div class="qr" id="qr"><img id="qrImg" alt="QR code for this computer"></div>
@@ -39,7 +50,6 @@
       </div>
     </section>
 
-    <!-- First start: staff scan the QR and tap this PC's place on the map -->
     <section class="panel setuppanel" id="setupPanel" hidden>
       <div class="status setup">New computer</div>
       <h2>Set up this computer</h2>
@@ -52,7 +62,6 @@
       <div class="setupcode" id="setupCode"></div>
     </section>
 
-    <!-- Full-screen messages (preparing / ending / offline / disabled) -->
     <section class="message" id="message" hidden>
       <div class="spinner" id="msgSpinner"></div>
       <h1 id="msgTitle"></h1>
@@ -62,19 +71,56 @@
 
   <footer id="footer">Sessions end automatically. Everything you save on this computer is erased afterwards. <span id="trackNote" hidden>The library records the names of the apps and websites used during sessions (no addresses, titles or typing).</span> <button class="staffbtn" id="staffBtn" type="button">Staff</button> <button class="staffbtn" id="resetBtn" type="button" hidden>Ask staff to set up again</button></footer>
 
-  <!-- Free PC: only this button shows over the background until it is pressed (or the PC is reserved). -->
   <button id="useBtn" type="button" hidden>Use this computer</button>
 
+  <!-- Upgraded Staff Verification Dialog: Passkey QR, One-Time Code / Offline TOTP / Password, Windows / AD / LAPS -->
   <dialog id="staff">
-    <form id="staffForm">
-      <h3>Staff</h3>
-      <p class="dlg-hint">Staff password (or scan this PC's QR code with an admin Google account).</p>
-      <input id="staffPw" type="password" autocomplete="off" placeholder="Staff password">
-      <label class="dlg-hint">Maintenance for <select id="staffMin"><option value="15">15 min</option><option value="30" selected>30 min</option><option value="60">1 hour</option><option value="120">2 hours</option></select></label>
-      <div class="row"><button type="button" id="staffCancel">Cancel</button><button type="button" id="staffAdmin" class="secondary">Go to admin account</button><button id="staffUnlockBtn">Stay in guest (maintenance)</button></div>
-      <p class="dlg-hint" id="staffAdminHint">Go to admin account: the guest is signed out so you can sign in as this PC's admin account (the guest comes back when you sign out). Stay in guest: unlock this guest desktop for a while.</p>
-      <p id="staffErr"></p>
+    <h3 id="staffTitle">Staff Verification</h3>
+    <div class="stabs" id="staffTabs">
+      <button type="button" data-stab="qr" class="on">Passkey QR</button>
+      <button type="button" data-stab="code">Code / TOTP</button>
+      <button type="button" data-stab="win">Windows / AD</button>
+    </div>
+
+    <div class="staff-pane" id="stab-qr">
+      <p class="dlg-hint">Scan with your phone to verify with your <b>Passkey</b> (FaceID / Fingerprint) or approve directly from the Admin Dashboard.</p>
+      <div class="sqr" id="staffQrBox"><span class="dlg-hint">Generating QR…</span></div>
+      <p class="dlg-hint" id="staffQrStatus" style="text-align:center"></p>
+      <div class="row">
+        <button type="button" class="secondary" id="staffQrRefresh">Refresh QR</button>
+        <button type="button" class="secondary" id="staffCancelQr">Cancel</button>
+      </div>
+    </div>
+
+    <form class="staff-pane" id="staffForm" hidden>
+      <p class="dlg-hint" id="staffCodeHint">Enter a <b>One-Time Staff Code</b>, this PC's <b>30s offline TOTP</b>, or staff password.</p>
+      <input id="staffPw" type="password" autocomplete="off" placeholder="6-digit code or password">
+      <label class="dlg-hint">Duration <select id="staffMin"><option value="15">15 min</option><option value="30" selected>30 min</option><option value="60">1 hour</option><option value="120">2 hours</option></select></label>
+      <div class="row">
+        <button type="button" class="secondary" id="staffCancel">Cancel</button>
+        <button type="button" class="secondary" id="staffAdmin">Admin account</button>
+        <button type="button" class="secondary" id="staffInstall">Install mode</button>
+        <button id="staffUnlockBtn">Maintenance</button>
+      </div>
     </form>
+
+    <form class="staff-pane" id="staffWinForm" hidden>
+      <p class="dlg-hint">Verify using a local Windows Admin, <b>Windows LAPS</b> password, or <b>Active Directory</b> staff account.</p>
+      <input id="staffWinUser" type="text" autocomplete="off" placeholder="Username (e.g. LibraryAdmin or UNI\tech)">
+      <input id="staffWinPw" type="password" autocomplete="off" placeholder="Windows / LAPS / AD password">
+      <label class="dlg-hint">Action <select id="staffWinAction">
+        <option value="maintenance">Maintenance mode (wipe when finished)</option>
+        <option value="install_mode">Install mode (keep apps, no wipe)</option>
+        <option value="admin_switch">Switch to Windows Admin account</option>
+      </select></label>
+      <label class="dlg-hint" id="staffWinMinWrap">Duration <select id="staffWinMin"><option value="15">15 min</option><option value="30" selected>30 min</option><option value="60">1 hour</option><option value="120">2 hours</option></select></label>
+      <div class="row">
+        <button type="button" class="secondary" id="staffCancelWin">Cancel</button>
+        <button id="staffWinSubmit">Verify &amp; Unlock</button>
+      </div>
+    </form>
+
+    <p id="staffErr"></p>
   </dialog>
 
   <dialog id="guest">
@@ -87,7 +133,6 @@
     </form>
   </dialog>
 
-  <!-- Show mode: a fullscreen image / audio / video pushed to every PC at once, in sync. Covers everything. -->
   <div id="show" hidden aria-hidden="true">
     <img id="showImg" alt="">
     <video id="showVid" playsinline></video>

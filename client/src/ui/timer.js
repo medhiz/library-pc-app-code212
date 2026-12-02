@@ -1,3 +1,11 @@
+
+
+
+
+
+
+
+
 (function () {
   'use strict';
   const $ = (id) => document.getElementById(id);
@@ -14,6 +22,7 @@
   lpc.on('timer', (t) => {
     maint = !!t.maintenance;
     document.body.classList.toggle('maint', maint);
+    if ($('rights')) $('rights').hidden = maint || collapsed;
     if (maint) {
       $('time').textContent = fmt(t.maintenance.remainingMs);
       $('who').textContent = `${t.pcName || `PC #${t.pcNumber}`} · MAINTENANCE (${t.maintenance.by})`;
@@ -30,6 +39,9 @@
     if (ext && ext.canExtend) { $('extend').textContent = `+${ext.minutes} min`; $('extend').title = `Add ${ext.minutes} minutes`; }
   });
 
+  if ($('rights')) {
+    $('rights').onclick = () => { if (lpc.openVerify) lpc.openVerify(); };
+  }
   $('extend').onclick = async () => {
     $('extend').disabled = true;
     try { await lpc.extendSession(); } finally { $('extend').disabled = false; }
@@ -37,6 +49,7 @@
   $('collapse').onclick = () => {
     collapsed = !collapsed;
     document.body.classList.toggle('collapsed', collapsed);
+    if ($('rights')) $('rights').hidden = maint || collapsed;
     $('collapse').textContent = collapsed ? '+' : '–';
     lpc.setTimerCollapsed(collapsed);
   };

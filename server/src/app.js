@@ -11,6 +11,7 @@ const { PERMISSIONS, REASONS } = require('./library-staff');
 const { createAuth } = require('./auth');
 const { createRealtime } = require('./realtime');
 const { createPush } = require('./push');
+const webauthn = require('./webauthn');
 
 const STATUS = {
   bad_request: 400, bad_code: 400, qr_expired: 400, forbidden: 403, not_found: 404, conflict: 409, pc_busy: 409, wrong_pc: 409,
@@ -44,6 +45,24 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
   if (config.trustProxy) app.set('trust proxy', 1);
   app.disable('x-powered-by');
 
+  // Short-lived WebAuthn challenges (2 minutes, single-use, bound to staff email).
+  const webauthnChallenges = new Map();
+  function setChallenge(key) {
+    const t = Date.now();
+    if (webauthnChallenges.size > 5000) {
+      for (const [k, v] of webauthnChallenges) if (v.expiresAt < t) webauthnChallenges.delete(k);
+    }
+    const challenge = webauthn.makeChallenge();
+    webauthnChallenges.set(key, { challenge, expiresAt: t + 2 * 60_000 });
+    return challenge;
+  }
+  function takeChallenge(key) {
+    const c = webauthnChallenges.get(key);
+    webauthnChallenges.delete(key);
+    if (!c || c.expiresAt < Date.now()) throw new AppError('bad_request', 'Passkey challenge expired. Please try again.');
+    return c.challenge;
+  }
+
   // HTTPS: directly (TLS server) or via a reverse proxy that sets X-Forwarded-Proto (TRUST_PROXY=1).
   const isSecure = (req) => !!req.socket.encrypted || (config.trustProxy && String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https');
 
@@ -60,18 +79,15 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
     }
     next();
   });
-  // Small JSON bodies everywhere, except floor plans and plan images.
   const smallJson = express.json({ limit: '64kb' });
   const bigJson = express.json({ limit: '12mb' });
-  const showJson = express.json({ limit: '96mb' }); // show media (audio / video) is uploaded base64
+  const showJson = express.json({ limit: '96mb' });
   app.use((req, res, next) => {
     if (/^\/api\/admin\/show\/media/.test(req.path)) return showJson(req, res, next);
     return (/^\/api\/admin\/(layouts|assets)/.test(req.path) ? bigJson : smallJson)(req, res, next);
   });
 
   const pub = path.join(__dirname, '..', 'public');
-  // Pages, scripts and styles are never kept as old copies (browser or Cloudflare): every load asks the server,
-  // which answers "not modified" (ETag) when nothing changed, so an update shows up at once.
   const noStale = (res) => res.set('Cache-Control', 'no-cache, must-revalidate');
   app.use((req, res, next) => { if (req.method === 'GET' && !req.path.startsWith('/api/')) noStale(res); next(); });
   app.use('/assets', express.static(path.join(pub, 'assets'), { cacheControl: false }));
@@ -86,12 +102,9 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
   app.get('/p/:pcId', auth.requireUser, (req, res) => res.sendFile(path.join(pub, 'app.html')));
   app.get('/kiosk', (req, res) => res.sendFile(path.join(pub, 'kiosk.html')));
 
-  // Public install page for library staff: download the PC installer (it is useless without staff approval
-  // or an enrollment code, so it can be public). Can be turned off in Settings.
   const { latestInstaller, NAME_RE } = require('./installer');
   const downloadsDir = () => library.downloadsDir || config.downloadsDir;
   const installOn = (req, res, next) => (library.settings().installPage ? next() : res.status(404).send('Not found'));
-  // Keep the newest installer info on the library so PCs can update themselves (sent in their state).
   async function refreshLatestInstaller() {
     try {
       const i = await latestInstaller(downloadsDir());
@@ -101,8 +114,6 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
   refreshLatestInstaller();
   setInterval(refreshLatestInstaller, 5 * 60_000).unref?.();
   app.get('/install', installOn, (req, res) => res.sendFile(path.join(pub, 'install.html')));
-  // One-click install: the installer with this server's address built in (release/code212-setup.msi, made with
-  // client\installeruild-msi.ps1 -ServerUrl). Double-click it and accept the administrator prompt.
   app.get('/install/setup.msi', installOn, (req, res) => {
     const file = path.join(downloadsDir(), 'code212-setup.msi');
     if (!fs.existsSync(file)) return res.status(404).type('text/plain').send('The one-click installer is not on the server yet. Ask your administrator.');
@@ -111,8 +122,6 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
     res.set('X-Content-Type-Options', 'nosniff');
     res.download(file, 'Install code212 Computers.msi');
   });
-  // One-click removal: a small Windows script that finds the installed app and removes it. Double-click it and accept the
-  // administrator prompt once. It works without the server, so it is always available on the install page.
   app.get('/install/uninstall.cmd', installOn, (req, res) => {
     const script = [
       '@echo off',
@@ -126,16 +135,16 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
       ')',
       'echo Looking for code212 Computers on this computer...',
       'set "CODE="',
-      'for /f "delims=" %%c in (\'powershell -NoProfile -Command "$k = Get-ChildItem \'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\',\'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\' | ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.DisplayName -eq \'Library PC\' } | Select-Object -First 1; if ($k) { $k.PSChildName }"\') do set "CODE=%%c"',
+      'for /f "delims=" %%c in (\'powershell -NoProfile -Command "$k = Get-ChildItem \'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\',\'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\' | ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.DisplayName -eq \'Library PC\' } | Select-Object -First 1; if ($k) { $k.PSChildName }"\') do set "CODE=%%c"',
       'if not defined CODE (',
       '  echo The app is not installed on this computer.',
       '  pause',
       '  exit /b 0',
       ')',
       'echo Removing the app (this takes about a minute)...',
-      'msiexec /x %CODE% /qb /L*v "%TEMP%\code212-remove.log"',
+      'msiexec /x %CODE% /qb /L*v "%TEMP%\\code212-remove.log"',
       'if errorlevel 1 (',
-      '  echo The removal did not finish. The log is at %TEMP%\code212-remove.log',
+      '  echo The removal did not finish. The log is at %TEMP%\\code212-remove.log',
       '  pause',
       '  exit /b 1',
       ')',
@@ -145,7 +154,7 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
       'if exist "%TEMP%\\code212-guest.txt" set /p GUEST=<"%TEMP%\\code212-guest.txt"',
       'del "%TEMP%\\code212-guest.txt" >nul 2>&1',
       'if /i "%GUEST%"=="admin" set "GUEST=Patron"',
-      'reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v AutoAdminLogon /t REG_SZ /d 0 /f >nul 2>&1',
+      'reg add "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon" /v AutoAdminLogon /t REG_SZ /d 0 /f >nul 2>&1',
       'net user "%GUEST%" /delete >nul 2>&1',
       'if errorlevel 1 (',
       '  echo The guest account "%GUEST%" was not removed. It may be signed in; remove it in Settings - Accounts.',
@@ -163,13 +172,10 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
     res.set('Cache-Control', 'no-store');
     res.send(script);
   });
-  // One-click install: a small Windows script with this server's address already filled in. Double-click it, accept
-  // the administrator prompt once, and it downloads the newest installer, checks it, installs it and reports the result.
   app.get('/install/setup.cmd', installOn, h(async (req, res) => {
     const i = await latestInstaller(downloadsDir());
     if (!i) return res.status(404).type('text/plain').send('The installer is not on the server yet. Ask your administrator.');
     const server = String(library.publicUrl || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
-    // The script is cmd text: only accept a plain web address so nothing can be injected into it.
     if (!/^https?:\/\/[A-Za-z0-9.-]+(:\d{1,5})?$/.test(server)) return res.status(500).type('text/plain').send('This server address cannot be used for the one-click installer. Ask your administrator.');
     const script = [
       '@echo off',
@@ -226,7 +232,6 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
       ...(i ? { file: i.name, version: i.version, size: i.size, updatedAt: i.updatedAt, sha256: i.sha256, url: `/downloads/${i.name}` } : {}),
     });
   }));
-  // The installer download is available for the public install page and for PCs' automatic updates.
   const downloadOn = (req, res, next) => (library.settings().installPage || library.settings().autoUpdate ? next() : res.status(404).send('Not found'));
   app.get('/downloads/:file', downloadOn, h(async (req, res) => {
     const name = String(req.params.file);
@@ -237,7 +242,6 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
     res.set('X-Content-Type-Options', 'nosniff');
     res.download(file, name);
   }));
-  // Privacy notice, always showing the retention period currently set in the dashboard.
   app.get('/privacy', (req, res) => {
     const s = library.settings();
     const days = s.historyDays;
@@ -246,7 +250,6 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
       .replaceAll('{{CONTACT}}', escHtml(config.privacyContact))
       .replaceAll('{{RETENTION}}', days ? `${days} days` : 'until staff delete it (no automatic deletion is set)')
       .replaceAll('{{UPDATED}}', escHtml(config.privacyUpdated))
-      // Apps + website names: the notice always matches the setting in the dashboard.
       .replaceAll('{{ACTIVITY_SHORT}}', s.activityTracking
         ? `<li>While you use a computer we record the <strong>names of the programs</strong> you use and the <strong>names of the websites</strong> you visit (for example wikipedia.org), deleted after <strong>${s.activityDays} days</strong>. Nothing else of what you do is kept, and everything you save on the computer is <strong>erased</strong> when your session ends.</li>`
         : '<li>We do <strong>not</strong> see or keep what you do on the computer. Everything you save on it is <strong>erased</strong> when your session ends.</li>')
@@ -256,7 +259,6 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
       .replaceAll('{{ACTIVITY_NOT}}', s.activityTracking
         ? '<li>What you type, the content of documents, messages or files, full web addresses or page titles. The computers do not record your screen or keystrokes.</li>'
         : '<li>What you do on the computer: websites, documents, messages or files. The computers do not record your screen or keystrokes.</li>')
-      // Live screen view: the notice always matches the "Live screen view" setting in the dashboard.
       .replaceAll('{{REMOTE_HELP}}', {
         ask: '<li><strong>Help from staff:</strong> library staff can look at a computer\'s screen live, and use its mouse and keyboard, to help you or to fix the computer. While you are using a computer, we <strong>ask you first</strong> on the screen and you can say no. While staff are connected, a <strong>red bar</strong> at the top of the screen says so, with a Stop button. Nothing is recorded or saved; we only note who looked at which computer and when.</li>',
         notify: '<li><strong>Help from staff:</strong> library staff can look at a computer\'s screen live, and use its mouse and keyboard, to help you or to fix the computer. While staff are connected, a <strong>red bar</strong> at the top of the screen says so, with a Stop button. Nothing is recorded or saved; we only note who looked at which computer and when.</li>',
@@ -285,8 +287,7 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
     });
   }));
 
-  // ------------------------------------------------------------ TV display (public, read-only, no personal data)
-  // Public TV screens: /display (full map) or /display/<screen> (zones / layout chosen in the dashboard).
+  // ------------------------------------------------------------ TV display (public, read-only)
   app.get('/tv', (req, res) => res.redirect(301, '/display'));
   app.get(['/display', '/display/:slug'], h(async (req, res) => {
     if (req.params.slug && !(await library.screenBySlug(req.params.slug))) return res.status(404).send('Unknown screen. Create it in the dashboard (Displays tab).');
@@ -299,20 +300,19 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
     if (!a) return res.status(404).end();
     res.type(a.mime).set('Cache-Control', 'public, max-age=31536000, immutable').set('Content-Security-Policy', "default-src 'none'").send(a.data);
   }));
-  // Show media (image / audio / video) played on the PCs during a show. Served to the PC lock screens.
   app.get('/api/show/media/:id', h(async (req, res) => {
     const m = await library.getShowMedia(req.params.id);
     if (!m) return res.status(404).end();
-    res.type(m.mime).set('Cache-Control', 'public, max-age=86400').set('Accept-Ranges', 'none').send(m.data);
+    res.type(m.mime).set('Cache-Control', 'public, max-age=86400').set('Accept-Ranges', 'none').set('Content-Security-Policy', "default-src 'none'").send(m.data);
   }));
 
-  // ------------------------------------------------------------ new PCs: self-registration, waiting for approval
+  // ------------------------------------------------------------ new PCs: self-registration & enrollment
   const registerLimit = failureLimiter({ max: 30, windowMs: 10 * 60_000 });
   app.post('/api/devices/register', h(async (req, res) => {
     if (registerLimit.blocked(req.ip)) throw new AppError('rate_limited', 'Too many registrations from this address.');
-    registerLimit.fail(req.ip); // every registration counts
+    registerLimit.fail(req.ip);
     const r = await library.registerDevice({ hostname: req.body.hostname, pcNumber: req.body.pcNumber, ip: req.ip });
-    r.qrSvg = await QRCode.toString(r.setupUrl, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' }); // shown on the new PC's screen
+    r.qrSvg = await QRCode.toString(r.setupUrl, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
     res.json(r);
   }));
   app.post('/api/devices/register/status', h(async (req, res) => {
@@ -321,17 +321,16 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
     res.json(r);
   }));
 
-  // Staff scan the QR on a new PC's screen: pick its place on the map (admins only; sign-in first if needed).
   app.get(['/setup', '/setup/:code'], auth.requireAdmin, (req, res) => res.sendFile(path.join(pub, 'setup.html')));
+  // Staff phone Passkey / Approve page for elevation & lock-screen Staff QR challenges
+  app.get('/verify/:id', auth.requireAdmin, (req, res) => res.sendFile(path.join(pub, 'verify.html')));
 
-  // ------------------------------------------------------------ PC enrollment (setup-pc.ps1)
-  // Wrong codes are limited per IP (10 per 10 min); valid ones aren't, so a whole fleet behind one NAT can enroll.
   const enrollFails = failureLimiter({ max: 10, windowMs: 10 * 60_000 });
   app.post('/api/devices/enroll', h(async (req, res) => {
     if (enrollFails.blocked(req.ip)) throw new AppError('rate_limited', 'Too many wrong enrollment codes. Wait 10 minutes.');
     try {
       const r = await library.enroll(req.body.code, { number: req.body.pcNumber, name: req.body.pcName, location: req.body.location }, req.ip);
-      res.json(r); // the device token is returned only here, once
+      res.json(r);
     } catch (e) {
       if (e.code === 'forbidden') enrollFails.fail(req.ip);
       throw e;
@@ -351,7 +350,6 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
   }));
   me.post('/scan', h(async (req, res) => {
     const pcId = String(req.body.pcId || '');
-    // Admin QR: an administrator scanning a PC's lock-screen QR can put it in maintenance mode.
     if (auth.isAdmin(req.user) && req.body.mode !== 'patron') {
       const pc = await library.mustPc(pcId);
       if (!library.verifyQrToken(pcId, req.body.t)) throw new AppError('qr_expired', 'This QR code has expired. Please scan the code on the screen again.');
@@ -374,8 +372,6 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
     const r = await library.extendForUser(req.user.id);
     res.json({ extendedMinutes: r.minutes, ...await library.userStatusView(req.user.id) });
   }));
-  // Patron data is deleted by a super admin (Patrons → Delete data), or automatically after the account is unused for the
-  // kept period. There is no self-delete button on the phone.
   me.get('/me/map', h(async (req, res) => res.json(await library.userMap(req.user.id))));
   me.post('/me/leave-queue', h(async (req, res) => { await library.leaveQueue(req.user.id); res.json(await library.userStatusView(req.user.id)); }));
   me.get('/push/key', (req, res) => res.json({ publicKey: push.publicKey }));
@@ -391,33 +387,36 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
 
   const admin = express.Router();
   admin.use(auth.requireAdmin);
-  // Roles: super admins may do everything; admins only what a super admin allowed (Staff tab). Viewing is open
-  // to all staff except the GET routes listed. A change that matches no rule needs a super admin.
   const BULK_PERM = { 'revoke-token': 'pcs.manage', install: 'pcs.manage' };
   const RULES = [
     ['GET', /^\/sessions\/[^/]+\/activity$/, 'activity'],
     ['GET', /^\/pcs\/[^/]+\/admin-password$/, 'passwords'],
+    ['GET', /^\/pcs\/[^/]+\/totp$/, 'elevation'],
     ['GET', /^\/(export\/|history\.csv)/, 'exports'],
     ['GET', /^\/audit$/, 'audit'],
     ['GET', /^\/staff$/, 'superadmin'],
     ['GET', /^\/uninstall-code$/, 'superadmin'],
     ['*', /^\/(uninstall-code|pcs\/[^/]+\/uninstall)$/, 'superadmin'],
-    ['*', /^\/access-codes/, 'superadmin'], // the offline guest / admin codes
-    ['*', /^\/lock-background/, 'settings'], // lock-screen background image
-    ['*', /^\/sessions\/[^/]+$/, 'superadmin'], // edit / delete a history entry (GET activity is caught above)
+    ['*', /^\/access-codes/, 'superadmin'],
+    ['*', /^\/lock-background/, 'settings'],
+    ['PUT', /^\/dev-apps$/, 'settings'],
+    ['*', /^\/passkeys(\/|$)/, null],
+    ['*', /^\/otp$/, 'elevation'],
+    ['POST', /^\/elevations\/[^/]+\/(decide|passkey\/options)$/, 'elevation'],
+    ['*', /^\/sessions\/[^/]+$/, 'superadmin'],
     ['GET', /^\/(enrollment-codes|setup\/[^/]+)$/, 'pcs.manage'],
-    ['GET', /./, null], // everything else: any staff member may look
-    ['*', /^\/users\/[^/]+\/report$/, null], // any staff member may write a report
+    ['GET', /./, null],
+    ['*', /^\/users\/[^/]+\/report$/, null],
     ['*', /^\/(users\/[^/]+\/(ban|unban)|users\/[^/]+$|staff|reports\/[^/]+\/(block|dismiss))/, 'superadmin'],
     ['PUT', /^\/settings$/, 'settings'],
     ['*', /^\/pcs\/[^/]+\/admin-password\/rotate$/, 'passwords'],
     ['*', /^\/(pcs$|pcs\/(create|count)$|pcs\/[^/]+$|pcs\/[^/]+\/(token|install|devices|devices\/scan|apps\/scan|apps\/remove)$|enrollment-codes|devices\/requests|setup\/)/, 'pcs.manage'],
     ['*', /^\/layouts/, 'map'],
     ['*', /^\/(display-settings|screens|assets)/, 'displays'],
-    ['*', /^\/show(\/|$)/, 'shows'], // upload / start / stop a show (GET is caught above: any staff may look)
+    ['*', /^\/show(\/|$)/, 'shows'],
     ['*', /^\/(users\/[^/]+\/limits|queue\/)/, 'patrons'],
     ['*', /^\/(pcs\/[^/]+\/[a-z-]+(\/end)?|broadcast)$/, 'pcs.control'],
-    ['*', /^\/exams/, 'superadmin'], // only super admins create or cancel exams (GET is caught above: any staff may look)
+    ['*', /^\/exams/, 'superadmin'],
   ];
   function permissionFor(req) {
     if (req.method === 'POST' && req.path === '/bulk') return BULK_PERM[req.body && req.body.action] || 'pcs.control';
@@ -433,14 +432,114 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
     const r = auth.roleOf(req.user);
     res.json({ email: req.user.email, name: req.user.name, role: r.role, fixed: !!r.fixed, permissions: r.role === 'superadmin' ? Object.keys(PERMISSIONS) : r.permissions, allPermissions: PERMISSIONS, reasons: REASONS });
   });
-  // Staff (super admins only, see the rules above)
+
+  // ------------------------------------------------------------ V1 Verification: Passkeys, OTP, TOTP, Elevations, Dev Apps
+  admin.get('/passkeys', h(async (req, res) => res.json(await library.listPasskeys(req.user.email))));
+  admin.post('/passkeys/register/options', h(async (req, res) => {
+    const existing = await library.listPasskeys(req.user.email);
+    const challenge = setChallenge(`reg:${req.user.email.toLowerCase()}`);
+    res.json(webauthn.registrationOptions({
+      publicUrl: config.publicUrl,
+      email: req.user.email,
+      name: req.user.name,
+      excludeIds: existing.map((k) => k.id),
+      challenge,
+    }));
+  }));
+  admin.post('/passkeys/register/verify', h(async (req, res) => {
+    const expectedChallenge = takeChallenge(`reg:${req.user.email.toLowerCase()}`);
+    let reg;
+    try {
+      reg = webauthn.verifyRegistration({
+        response: req.body && req.body.response,
+        expectedChallenge,
+        publicUrl: config.publicUrl,
+      });
+    } catch (e) { throw new AppError('bad_request', e.message); }
+    res.json(await library.savePasskey({
+      id: reg.credentialId,
+      email: req.user.email,
+      label: (req.body && req.body.label) || 'Passkey',
+      publicKeyPem: reg.publicKeyPem,
+      alg: reg.alg,
+      signCount: reg.signCount,
+    }, actor(req)));
+  }));
+  admin.delete('/passkeys/:id', h(async (req, res) => {
+    await library.deletePasskey(req.params.id, req.user.email, actor(req));
+    res.json({ ok: true });
+  }));
+
+  admin.post('/otp', h(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json(await library.createOneTimeCode(req.body || {}, actor(req)));
+  }));
+  admin.get('/pcs/:id/totp', h(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json(await library.revealPcTotp(req.params.id, actor(req)));
+  }));
+
+  admin.get('/elevations', h(async (req, res) => {
+    const status = req.query.status !== undefined ? String(req.query.status) : 'pending';
+    res.json(await library.listElevationRequests({ status, limit: req.query.limit }));
+  }));
+  admin.get('/elevations/:id', h(async (req, res) => {
+    const ev = await library.getElevationRequest(req.params.id);
+    if (!ev) throw new AppError('not_found', 'Verification request not found.');
+    res.json(ev);
+  }));
+  admin.post('/elevations/:id/passkey/options', h(async (req, res) => {
+    const ev = await library.getElevationRequest(req.params.id);
+    if (!ev) throw new AppError('not_found', 'Verification request not found.');
+    const keys = await library.listPasskeys(req.user.email);
+    if (!keys.length) throw new AppError('bad_request', 'You have not registered a passkey yet. Register one in the dashboard first.');
+    const challenge = setChallenge(`auth:${req.user.email.toLowerCase()}:${ev.id}`);
+    res.json(webauthn.authenticationOptions({
+      publicUrl: config.publicUrl,
+      allowIds: keys.map((k) => k.id),
+      challenge,
+    }));
+  }));
+  admin.post('/elevations/:id/decide', h(async (req, res) => {
+    let method = 'dashboard';
+    if (req.body && req.body.passkeyResponse) {
+      const expectedChallenge = takeChallenge(`auth:${req.user.email.toLowerCase()}:${req.params.id}`);
+      const credId = String(req.body.passkeyResponse.id || '');
+      const storedKey = await library.getPasskey(credId, req.user.email);
+      if (!storedKey) throw new AppError('forbidden', 'Unknown passkey for your account.');
+      let verified;
+      try {
+        verified = webauthn.verifyAssertion({
+          response: req.body.passkeyResponse.response,
+          expectedChallenge,
+          publicUrl: config.publicUrl,
+          storedKey,
+        });
+      } catch (e) { throw new AppError('forbidden', e.message); }
+      await library.touchPasskey(storedKey.id, verified.signCount);
+      method = 'passkey';
+    }
+    res.json(await library.decideElevationRequest(req.params.id, {
+      decision: req.body.decision,
+      mode: req.body.mode,
+      minutes: req.body.minutes,
+      keepApp: !!req.body.keepApp,
+      note: req.body.note,
+      method,
+    }, actor(req)));
+  }));
+
+  admin.get('/dev-apps', (req, res) => res.json(library.approvedDevApps()));
+  admin.put('/dev-apps', h(async (req, res) => res.json(await library.setApprovedDevApps(req.body && req.body.apps, actor(req)))));
+
+  // ------------------------------------------------------------ Staff, Reports, Exams, Settings, PCs
   admin.get('/staff', h(async (req, res) => res.json({ fixed: config.adminEmails, staff: await library.staffList() })));
   admin.put('/staff', h(async (req, res) => {
     if (config.adminEmails.includes(String(req.body.email || '').toLowerCase())) throw new AppError('bad_request', 'This super admin is set in the server settings (ADMIN_EMAILS) and can only be changed there.');
     res.json(await library.saveStaff(req.body, actor(req)));
   }));
   admin.delete('/staff/:email', h(async (req, res) => { await library.removeStaff(req.params.email, actor(req)); res.json({ ok: true }); }));
-  // Reports about patrons: every staff member may write one; super admins see all and decide.
+
   admin.get('/reports', h(async (req, res) => res.json({
     super: auth.isSuper(req.user),
     reports: await library.reports({ status: String(req.query.status || ''), userId: req.query.userId || null, author: auth.isSuper(req.user) ? null : req.user.email }),
@@ -453,7 +552,7 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
     res.json({ ok: true });
   }));
   admin.post('/reports/:id/dismiss', h(async (req, res) => { await library.dismissReport(Number(req.params.id), req.body.note, actor(req)); res.json({ ok: true }); }));
-  // Exams (super admins). GET is open to any staff so they can see the schedule; the code is shown to super admins only.
+
   admin.get('/exams', h(async (req, res) => {
     res.json({ exams: await library.allExams({ withCode: auth.isSuper(req.user) }), super: auth.isSuper(req.user) });
   }));
@@ -475,10 +574,8 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
     for (const p of list) if (!/^[A-Za-z0-9_-]{1,32}$/.test(p.id) || !(p.number > 0)) throw new AppError('bad_request', `Invalid PC ${p.id}`);
     res.json({ added: await library.addPcs(list, actor(req)) });
   }));
-  // Number / names / zones of PCs
   admin.post('/pcs/create', h(async (req, res) => res.json({ created: await library.createPcs(req.body, actor(req)) })));
   admin.post('/pcs/count', h(async (req, res) => res.json(await library.setPcCount(req.body.count, req.body, actor(req)))));
-  // New PCs waiting for approval
   admin.get('/devices/requests', h(async (req, res) => res.json(await library.deviceRequests())));
   admin.post('/devices/requests/:id/approve', h(async (req, res) => res.json(await library.approveDevice(Number(req.params.id), req.body, actor(req)))));
   admin.get('/setup/:code', h(async (req, res) => res.json(await library.setupInfo(req.params.code))));
@@ -488,7 +585,7 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
     res.json({ ok: true, pcId: pc.id, name: pc.name, zone: pc.location || '' });
   }));
   admin.post('/devices/requests/:id/reject', h(async (req, res) => { await library.rejectDevice(Number(req.params.id), actor(req)); res.json({ ok: true }); }));
-  // Floor plans
+
   admin.get('/layouts', h(async (req, res) => res.json(await library.layouts())));
   admin.post('/layouts', h(async (req, res) => res.json(await library.createLayout(req.body.name, req.body.data, actor(req)))));
   admin.get('/layouts/active', h(async (req, res) => res.json(await library.activeLayout())));
@@ -497,7 +594,7 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
   admin.delete('/layouts/:id', h(async (req, res) => { await library.deleteLayout(Number(req.params.id), actor(req)); res.json({ ok: true }); }));
   admin.post('/layouts/:id/activate', h(async (req, res) => res.json(await library.activateLayout(Number(req.params.id), actor(req)))));
   admin.post('/layouts/:id/duplicate', h(async (req, res) => res.json(await library.duplicateLayout(Number(req.params.id), req.body.name, actor(req)))));
-  // TV screens & display settings
+
   admin.get('/display-settings', (req, res) => res.json(library.displaySettings()));
   admin.put('/display-settings', h(async (req, res) => res.json(await library.updateDisplaySettings(req.body, actor(req)))));
   admin.get('/screens', h(async (req, res) => res.json(await library.screens())));
@@ -505,18 +602,17 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
   admin.put('/screens/:id', h(async (req, res) => res.json(await library.saveScreen(Number(req.params.id), req.body, actor(req)))));
   admin.delete('/screens/:id', h(async (req, res) => { await library.deleteScreen(Number(req.params.id), actor(req)); res.json({ ok: true }); }));
   admin.post('/assets', h(async (req, res) => res.json(await library.putAsset(String(req.body.mime || ''), req.body.data, actor(req)))));
-  // Show mode: push an image / audio / video to every PC at once, synchronized.
+
   admin.get('/show', h(async (req, res) => res.json({ state: library.showState(), media: await library.showMediaList() })));
   admin.post('/show/media', h(async (req, res) => res.json(await library.addShowMedia(req.body.kind, req.body.mime, req.body.name, req.body.data, actor(req)))));
   admin.delete('/show/media/:id', h(async (req, res) => res.json(await library.deleteShowMedia(req.params.id, actor(req)))));
   admin.post('/show/start', h(async (req, res) => res.json(await library.startShow(req.body, actor(req)))));
   admin.post('/show/stop', h(async (req, res) => res.json(await library.stopShow(actor(req)))));
 
-  admin.patch('/pcs/:id',h(async (req, res) => { await library.updatePc(req.params.id, req.body, actor(req)); res.json({ ok: true }); }));
+  admin.patch('/pcs/:id', h(async (req, res) => { await library.updatePc(req.params.id, req.body, actor(req)); res.json({ ok: true }); }));
   admin.delete('/pcs/:id', h(async (req, res) => { await library.deletePc(req.params.id, actor(req)); res.json({ ok: true }); }));
   admin.post('/pcs/:id/disable', h(async (req, res) => { await library.setDisabled(req.params.id, true, req.body.reason, actor(req)); res.json({ ok: true }); }));
   admin.post('/pcs/:id/enable', h(async (req, res) => { await library.setDisabled(req.params.id, false, '', actor(req)); res.json({ ok: true }); }));
-  // Device tokens: issue a new one (shown once; the old one stops working) or revoke.
   admin.post('/pcs/:id/token', h(async (req, res) => res.json({ deviceToken: await library.issueDeviceToken(req.params.id, actor(req)) })));
   admin.delete('/pcs/:id/token', h(async (req, res) => { await library.revokeDeviceToken(req.params.id, actor(req)); res.json({ ok: true }); }));
   admin.get('/enrollment-codes', h(async (req, res) => res.json(await library.enrollmentCodes())));
@@ -552,25 +648,18 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
     res.json(await library.startMaintenance(req.params.id, { minutes: Number(req.body.minutes) || 30, install: !!req.body.install, by: `dashboard (${actor(req)})` }, actor(req)));
   }));
   admin.post('/pcs/:id/maintenance/end', h(async (req, res) => { await library.endMaintenance(req.params.id, actor(req)); res.json({ ok: true }); }));
-  // Staff open the exam on a reserved PC themselves (no code).
   admin.post('/pcs/:id/exam-open', h(async (req, res) => res.json(await library.staffOpenExam(req.params.id, actor(req)))));
-  // Install/software mode: a maintenance window that keeps everything (no wipe) and keeps the apps installed.
   admin.post('/pcs/:id/install', h(async (req, res) => res.json(await library.startMaintenance(req.params.id, { minutes: Number(req.body.minutes) || 60, install: true, by: `install (${actor(req)})` }, actor(req)))));
-  // Apps on a PC (guest account): list, refresh, uninstall a removable one.
   admin.get('/pcs/:id/apps', h(async (req, res) => res.json(await library.pcApps(req.params.id))));
   admin.post('/pcs/:id/apps/scan', h(async (req, res) => res.json(await library.requestPcAppScan(req.params.id, actor(req)))));
   admin.post('/pcs/:id/apps/remove', h(async (req, res) => res.json(await library.removePcApp(req.params.id, req.body.name, actor(req)))));
-  // Remove the Library PC software from a PC (super admin). Also possible offline with the uninstall code at the PC.
   admin.post('/pcs/:id/uninstall', h(async (req, res) => res.json(await library.removeLibraryPc(req.params.id, actor(req)))));
   admin.get('/uninstall-code', h(async (req, res) => res.json({ code: library.uninstallCode() })));
   admin.put('/uninstall-code', h(async (req, res) => res.json(await library.setUninstallCode(req.body.code, actor(req)))));
-  // Offline guest / admin codes typed at the PC's Staff box.
   admin.get('/access-codes', h(async (req, res) => res.json({ guest: library.guestCode(), admin: library.adminCode() })));
   admin.put('/access-codes/:which', h(async (req, res) => res.json(await library.setAccessCode(req.params.which === 'admin' ? 'admin' : 'guest', req.body.code, actor(req)))));
-  // Lock-screen background image (shown behind the corner button when a PC is free). Upload via /assets, then set the id.
   admin.get('/lock-background', h(async (req, res) => res.json({ assetId: library.lockBackground(), url: library.lockBackground() ? `/api/map/asset/${library.lockBackground()}` : null })));
   admin.put('/lock-background', h(async (req, res) => res.json(await library.setLockBackground(req.body.assetId, actor(req)))));
-  // Edit the history: rename or delete a session (handy for the names people type at the guest code).
   admin.patch('/sessions/:id', h(async (req, res) => res.json(await library.renameSession(req.params.id, req.body.label, actor(req)))));
   admin.delete('/sessions/:id', h(async (req, res) => res.json(await library.deleteSession(req.params.id, actor(req)))));
   admin.post('/broadcast', h(async (req, res) => {
@@ -590,7 +679,6 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
   admin.post('/pcs/:id/devices/scan', h(async (req, res) => res.json(await library.requestDeviceScan(req.params.id, actor(req)))));
   admin.delete('/pcs/:id/devices', h(async (req, res) => { await library.clearDeviceBaseline(req.params.id, actor(req)); res.json({ ok: true }); }));
 
-  // One action on many PCs (selected on the floor map, or all). Each PC reports its own result.
   const BULK = {
     message: async (id, b) => { const ok = realtime.sendMessage(id, String(b.text || '').trim(), Math.min(3600, Math.max(5, Number(b.seconds) || 60))); if (!ok) throw new AppError('pc_offline', 'offline'); },
     lock: (id, b, who) => library.lockPc(id, who),
@@ -604,7 +692,7 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
     'end-maintenance': (id, b, who) => library.endMaintenance(id, who),
     disable: (id, b, who) => library.setDisabled(id, true, b.reason || 'Out of order', who),
     enable: (id, b, who) => library.setDisabled(id, false, '', who),
-    'revoke-token': (id, b, who) => library.revokeDeviceToken(id, who), // allows re-enrollment (re-imaging)
+    'revoke-token': (id, b, who) => library.revokeDeviceToken(id, who),
   };
   admin.post('/bulk', h(async (req, res) => {
     const fn = BULK[req.body.action];
@@ -629,12 +717,10 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
   admin.post('/pcs/:id/admin-password/rotate', h(async (req, res) => res.json(await library.rotateAdminPassword(req.params.id, actor(req)))));
   admin.get('/pcs/:id/history', h(async (req, res) => res.json(await library.pcHistory(req.params.id, { limit: req.query.limit }))));
   admin.delete('/users/:id', h(async (req, res) => { await library.deleteUser(Number(req.params.id), actor(req)); res.json({ ok: true }); }));
-  admin.put('/users/:id/limits',h(async (req, res) => res.json(await library.setUserLimits(Number(req.params.id), req.body, actor(req)))));
-
-  admin.delete('/queue/:id',h(async (req, res) => { await library.removeFromQueue(Number(req.params.id), actor(req)); res.json({ ok: true }); }));
-
+  admin.put('/users/:id/limits', h(async (req, res) => res.json(await library.setUserLimits(Number(req.params.id), req.body, actor(req)))));
+  admin.delete('/queue/:id', h(async (req, res) => { await library.removeFromQueue(Number(req.params.id), actor(req)); res.json({ ok: true }); }));
   admin.get('/users', h(async (req, res) => res.json(await library.users({ q: String(req.query.q || '') }))));
-  admin.post('/users/:id/ban', h(async (req, res) => { await library.blockUser(Number(req.params.id), { reason: req.body.reason, text: req.body.report }, actor(req)); res.json({ ok: true }); })); // reason + written report
+  admin.post('/users/:id/ban', h(async (req, res) => { await library.blockUser(Number(req.params.id), { reason: req.body.reason, text: req.body.report }, actor(req)); res.json({ ok: true }); }));
   admin.post('/users/:id/unban', h(async (req, res) => { await library.setBanned(Number(req.params.id), false, '', actor(req)); res.json({ ok: true }); }));
 
   const histQuery = (req) => ({
@@ -645,7 +731,6 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
   admin.get('/history', h(async (req, res) => res.json(await library.history({ ...histQuery(req), limit: Math.min(1000, Number(req.query.limit) || 200), offset: Number(req.query.offset) || 0 }))));
 
   // ------------------------------------------------------------ CSV reports
-  // Local date/time (the library's time), UTF-8 with BOM so Excel opens accents correctly.
   const localIso = (t) => {
     if (!t) return '';
     const d = new Date(t); const p = (n) => String(n).padStart(2, '0');
@@ -654,7 +739,7 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
   const cell = (v) => { const s = String(v ?? ''); return /[",\r\n;]/.test(s) || /^[=+\-@]/.test(s) ? `"${(/^[=+\-@]/.test(s) ? `'${s}` : s).replace(/"/g, '""')}"` : s; };
   const sendCsv = (res, name, header, rows) => {
     const body = [header, ...rows].map((r) => r.map(cell).join(',')).join('\r\n');
-    res.type('text/csv; charset=utf-8').set('Content-Disposition', `attachment; filename="${name}"`).send(`﻿${body}\r\n`);
+    res.type('text/csv; charset=utf-8').set('Content-Disposition', `attachment; filename="${name}"`).send(`\uFEFF${body}\r\n`);
   };
   const stamp = (q) => `${q.from ? new Date(q.from).toISOString().slice(0, 10) : 'all'}_${q.to ? new Date(q.to - 1).toISOString().slice(0, 10) : 'now'}`;
   function rangeQuery(req) {
@@ -665,7 +750,6 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
   }
   const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
   const REPORTS = {
-    // Every session (who, which PC, when, how long, why it ended)
     sessions: async (req, res) => {
       const q = histQuery(req);
       const rows = await library.history({ ...q, limit: 200000 });
@@ -674,32 +758,27 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
         rows.map((r) => [r.id, r.pc_id, r.pc_number, r.email, r.name, r.guest_label, localIso(r.started_at), localIso(r.ends_at), localIso(r.ended_at),
           r.ended_at ? Math.round((r.ended_at - r.started_at) / 60000) : '', r.extensions, r.end_reason]));
     },
-    // One row per day
     daily: async (req, res) => {
       const q = rangeQuery(req); const st = await library.statsRange(q);
       sendCsv(res, `pc-usage-daily_${stamp(st)}.csv`,
         ['date', 'sessions', 'hours_used', 'patrons', 'avg_session_minutes', 'peak_pcs_in_use', 'reservations', 'no_shows', 'avg_wait_minutes'],
         st.daily.map((d) => [d.date, d.sessions, d.hours, d.patrons, d.avgMinutes, d.peakInUse, d.reservations, d.noShows, d.avgWaitMinutes]));
     },
-    // Busiest times: average PCs in use per weekday and hour
     hourly: async (req, res) => {
       const q = rangeQuery(req); const st = await library.statsRange(q);
-      sendCsv(res, `pc-busiest-times_${stamp(st)}.csv`, ['weekday', ...Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, '0')}:00`)],
+      sendCsv(res, `pc-busiest-times_${stamp(st)}.csv`, ['weekday', ...Array.from({ length: 24 }, (_, hr) => `${String(hr).padStart(2, '0')}:00`)],
         st.busiest.map((row, i) => [WEEKDAYS[i], ...row]));
     },
-    // Use of each PC
     pcs: async (req, res) => {
       const q = rangeQuery(req); const st = await library.statsRange(q);
       sendCsv(res, `pc-usage-per-pc_${stamp(st)}.csv`, ['pc', 'pc_number', 'sessions', 'minutes_used', 'utilization_percent'],
         st.perPc.map((p) => [p.pcId, p.number, p.sessions, p.minutes, p.utilization]));
     },
-    // Patrons (email, name, limits, totals)
     users: async (req, res) => {
       const rows = await library.users({ q: String(req.query.q || ''), limit: 100000 });
       sendCsv(res, 'patrons.csv', ['email', 'name', 'blocked', 'block_reason', 'own_sessions_per_day', 'own_minutes_per_day', 'total_sessions', 'sessions_today', 'no_shows', 'first_seen', 'last_sign_in'],
         rows.map((u) => [u.email, u.name, u.banned ? 'yes' : 'no', u.ban_reason, u.daily_max_sessions ?? '', u.daily_limit_minutes ?? '', u.total_sessions, u.sessions_today, u.no_shows, localIso(u.created_at), localIso(u.last_login)]));
     },
-    // Staff actions
     audit: async (req, res) => {
       const rows = await library.auditLog(100000);
       sendCsv(res, 'activity-log.csv', ['time', 'who', 'action', 'detail'], rows.map((a) => [localIso(a.ts), a.actor, a.action, a.detail]));
@@ -711,7 +790,7 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
     await library.audit(actor(req), 'report.export', req.params.report);
     await fn(req, res);
   }));
-  admin.get('/history.csv', h(async (req, res) => REPORTS.sessions(req, res))); // old link
+  admin.get('/history.csv', h(async (req, res) => REPORTS.sessions(req, res)));
   admin.get('/audit', h(async (req, res) => res.json(await library.auditLog(Math.min(1000, Number(req.query.limit) || 200)))));
   app.use('/api/admin', admin);
 
