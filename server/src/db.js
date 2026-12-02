@@ -314,6 +314,62 @@ const SCHEMA = `
   ALTER TABLE sessions ADD COLUMN IF NOT EXISTS source TEXT;        -- 'offline' = guest-code session started while offline
   ALTER TABLE sessions ADD COLUMN IF NOT EXISTS offline_ref TEXT;   -- PC-generated id (unique per PC)
   CREATE UNIQUE INDEX IF NOT EXISTS sessions_offline_ref ON sessions(pc_id, offline_ref) WHERE offline_ref IS NOT NULL;
+
+  -- Per-PC offline TOTP secret (AES-256-GCM encrypted using Library.encryptPw)
+  ALTER TABLE pcs ADD COLUMN IF NOT EXISTS totp_enc TEXT;
+
+  -- Staff WebAuthn Passkeys (FIDO2 ES256 / RS256)
+  CREATE TABLE IF NOT EXISTS staff_passkeys (
+    id           TEXT PRIMARY KEY,
+    email        TEXT NOT NULL,
+    label        TEXT NOT NULL DEFAULT 'Passkey',
+    public_key   TEXT NOT NULL,
+    alg          INTEGER NOT NULL,
+    sign_count   BIGINT NOT NULL DEFAULT 0,
+    created_at   BIGINT NOT NULL,
+    last_used_at BIGINT
+  );
+  CREATE INDEX IF NOT EXISTS passkeys_email ON staff_passkeys(email);
+
+  -- Online single-use staff verification codes
+  CREATE TABLE IF NOT EXISTS one_time_codes (
+    id         BIGSERIAL PRIMARY KEY,
+    code_hash  TEXT NOT NULL UNIQUE,
+    pc_id      TEXT REFERENCES pcs(id) ON DELETE CASCADE,
+    purpose    TEXT NOT NULL DEFAULT 'any',
+    created_by TEXT NOT NULL,
+    created_at BIGINT NOT NULL,
+    expires_at BIGINT NOT NULL,
+    used_at    BIGINT,
+    used_on    TEXT
+  );
+  CREATE INDEX IF NOT EXISTS otp_expires ON one_time_codes(expires_at);
+
+  -- Live elevation / app-install / lock-screen staff verification requests
+  CREATE TABLE IF NOT EXISTS elevation_requests (
+    id               TEXT PRIMARY KEY,
+    pc_id            TEXT NOT NULL REFERENCES pcs(id) ON DELETE CASCADE,
+    session_id       BIGINT REFERENCES sessions(id) ON DELETE SET NULL,
+    user_id          BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    kind             TEXT NOT NULL,
+    file_path        TEXT NOT NULL DEFAULT '',
+    file_name        TEXT NOT NULL DEFAULT '',
+    file_sha256      TEXT NOT NULL DEFAULT '',
+    publisher        TEXT NOT NULL DEFAULT '',
+    trusted          INTEGER NOT NULL DEFAULT 0,
+    reason           TEXT NOT NULL DEFAULT '',
+    status           TEXT NOT NULL DEFAULT 'pending',
+    decision_mode    TEXT NOT NULL DEFAULT '',
+    decision_minutes INTEGER NOT NULL DEFAULT 0,
+    keep_app         INTEGER NOT NULL DEFAULT 0,
+    decided_by       TEXT,
+    decision_method  TEXT NOT NULL DEFAULT '',
+    decision_note    TEXT NOT NULL DEFAULT '',
+    created_at       BIGINT NOT NULL,
+    expires_at       BIGINT NOT NULL,
+    decided_at       BIGINT
+  );
+  CREATE INDEX IF NOT EXISTS elev_status ON elevation_requests(status, created_at);
 `;
 
 function toPg(sql) {
