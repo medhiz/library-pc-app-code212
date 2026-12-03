@@ -8,7 +8,7 @@
  *  - full-screen lock screen on every monitor while no session is active, with Alt+Tab, Alt+F4 and the
  *    Windows key blocked by LibraryPCService.exe --keyblock,
  *  - small always-on-top timer during a session (with a "Rights" button opening the Verification Window),
- *  - Verification Window for student app installs & dev tools (XAMPP, VMware, etc.),
+ *  - Verification Window for student app installs & dev tools (opened from Timer or Explorer right-click),
  *  - hardened exam browser, warnings, and staff messages.
  */
 const path = require('path');
@@ -22,7 +22,20 @@ const { RemoteView } = require('./remote');
 
 const UI = path.join(__dirname, 'ui');
 
+function requestedFileFromArgv(argv) {
+  const a = (argv || []).find((x) => String(x).startsWith('--request-file='));
+  if (!a) return '';
+  return String(a).slice('--request-file='.length).replace(/^"|"$/g, '').trim();
+}
+
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
+
+app.on('second-instance', (_event, argv) => {
+  // Triggered when a student right-clicks an .exe/.msi -> "Install / Run with Staff Approval (code212)".
+  // Never open the verification window while the lock screen is active.
+  const fp = requestedFileFromArgv(argv);
+  if (fp && !isLocked()) openVerifyWindow(fp);
+});
 
 let cfg;
 try {
@@ -233,11 +246,12 @@ function createVerifyWindow() {
   });
 }
 
-function openVerifyWindow() {
+function openVerifyWindow(prefillPath = '') {
   if (!verifyWin || verifyWin.isDestroyed()) createVerifyWindow();
   const show = () => {
     verifyWin.webContents.send('config', lastHelloCfg);
     if (lastView) verifyWin.webContents.send('state', lastView);
+    if (prefillPath) verifyWin.webContents.send('prefill-file', prefillPath);
     verifyWin.show();
     verifyWin.focus();
   };
@@ -468,3 +482,8 @@ app.whenReady().then(() => {
   screen.on('display-removed', () => { createLockWindows(); applyView(lastView); });
   log.info(`[ui] started (${serviceMode ? 'service' : 'standalone'} mode)`);
 });
+
+
+
+
+

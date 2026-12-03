@@ -1,35 +1,7 @@
 // Library PC – Windows service host and native helpers.
 // Compiled with the C# compiler that ships with .NET Framework 4.x (present on every Windows 10/11):
 //   powershell -File build-service.ps1
-//
-// Modes:
-//   (started by the Service Control Manager)  run as the "LibraryPC" service under LocalSystem:
-//                                             starts the Node agent (Electron in Node mode) and restarts it if it exits.
-//   --console                                 same, in a console window (debugging).
-//   --session                                 print the active console session as JSON: {"id":1,"user":"Patron","domain":"PC-047"}
-//   --launch <sessionId> <exe> [args…]        start <exe> on that session's interactive desktop as the signed-in user
-//                                             (needs LocalSystem), print "pid <n>", wait for it, return its exit code.
-//   --logoff <sessionId>                      log that Windows session off.
-//   --keyblock [--parent <pid>]               block Win keys, Alt+Tab, Alt+Esc, Ctrl+Esc, Alt+F4, Ctrl+Shift+Esc
-//                                             until the parent process exits or stdin closes.
-//   --input [--parent <pid>]                  remote control from the dashboard: reads one command per line on stdin and
-//                                             replays it with SendInput on this desktop (started by the lock UI, as the patron):
-//                                               M <x> <y>   move to x,y (0..1 of the primary screen)
-//                                               D <b> / U <b>   button down/up (0 left, 1 middle, 2 right)
-//                                               W <delta>   wheel (120 = one notch up)
-//                                               K <vk> <1|0>    virtual key down/up
-//                                               T <hex> …   type Unicode characters (code points in hex)
-//   --devices                                 print the connected peripherals of the watched kinds as JSON
-//                                             [{"cls":"Keyboard","name":"…","id":"USB\\VID_…"}] (read-only)
-//   --apps                                    print the programs with a visible window on this desktop as JSON
-//                                             [{"exe":"WINWORD.EXE","name":"Microsoft Word","front":true}] – names only,
-//                                             never window titles (run by the lock UI, as the patron, when the library turned it on)
-//   --accounts                                local accounts as JSON [{"name","sid","enabled","admin"}] (service, as SYSTEM)
-//   --account-events <unixMs>                 account changes since then from the Security log as JSON:
-//                                             4720 created, 4722 enabled, 4723 password changed, 4724 password reset,
-//                                             4725 disabled, 4726 deleted, 4732 added to a group – with who did it
-//   --set-password <account>                  set that local account's password, read from stdin (never on the command line)
-// Options for the service modes: --node "<path to Library PC.exe>" --agent "<path to agent.js>"
+// NOTE: Strictly C# 5 syntax only (.NET Framework 4.x csc.exe).
 
 using System;
 using System.Collections.Generic;
@@ -87,6 +59,7 @@ namespace LibraryPC
                         case "--verify-windows": return WindowsAuth.Verify(rest);
                         case "--file-info": return FileInspector.Print(rest[1]);
                         case "--run-elevated": return Win.RunElevated(int.Parse(rest[1]), rest[2], rest[3], JoinArgs(rest, 4));
+                        case "--run-approved": return Win.RunApproved(int.Parse(rest[1]), rest[2], JoinArgs(rest, 3));
                         case "--console":
                             var host = new AgentHost();
                             host.Start();
@@ -108,7 +81,6 @@ namespace LibraryPC
 
         static void ResolveDefaults()
         {
-            // Installed layout (electron-builder):  <dir>\Library PC.exe,  <dir>\resources\LibraryPCService.exe,  <dir>\resources\app\src\service\agent.js
             string here = AppDomain.CurrentDomain.BaseDirectory;
             if (NodeExe == null)
             {
@@ -117,7 +89,6 @@ namespace LibraryPC
             }
             if (AgentScript == null)
             {
-                // electron-builder layout (resources\LibraryPCService.exe), MSI layout (service\LibraryPCService.exe), dev checkout
                 foreach (var c in new[] { Path.Combine(here, "app", "src", "service", "agent.js"), Path.Combine(here, "..", "resources", "app", "src", "service", "agent.js"), Path.Combine(here, "..", "src", "service", "agent.js") })
                     if (File.Exists(c)) { AgentScript = Path.GetFullPath(c); break; }
             }
@@ -153,7 +124,6 @@ namespace LibraryPC
         protected override void OnShutdown() { OnStop(); }
     }
 
-    /// Runs the Node agent and restarts it whenever it exits.
     class AgentHost
     {
         volatile bool stopping;
@@ -218,7 +188,6 @@ namespace LibraryPC
                     Log("agent start failed: " + e.Message);
                 }
                 if (stopping) break;
-                // Restart right away; back off only in a crash loop.
                 Sleep(starts.Count > 5 ? 10000 : 500);
             }
         }
@@ -245,7 +214,7 @@ namespace LibraryPC
         }
     }
 
-    // ------------------------------------------------------------------ Windows sessions
+    // ------------------------------------------------------------------ Windows sessions & elevation
     static class Win
     {
         const uint INVALID_SESSION = 0xFFFFFFFF;
@@ -253,6 +222,9 @@ namespace LibraryPC
         const uint MAXIMUM_ALLOWED = 0x02000000;
         const uint CREATE_UNICODE_ENVIRONMENT = 0x00000400, NORMAL_PRIORITY_CLASS = 0x00000020;
         const uint INFINITE = 0xFFFFFFFF;
+        const uint LOGON32_LOGON_INTERACTIVE = 2, LOGON32_PROVIDER_DEFAULT = 0;
+        const int TokenSessionId = 12, TokenElevationType = 18, TokenLinkedToken = 19;
+        const string RunnerAccount = "LPC_Elevation";
 
         [DllImport("kernel32.dll")] static extern uint WTSGetActiveConsoleSessionId();
         [DllImport("wtsapi32.dll", SetLastError = true)] static extern bool WTSQueryUserToken(uint sessionId, out IntPtr token);
@@ -267,6 +239,12 @@ namespace LibraryPC
         [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         static extern bool CreateProcessAsUser(IntPtr token, string app, StringBuilder cmd, IntPtr pAttrs, IntPtr tAttrs, bool inherit,
             uint flags, IntPtr env, string cwd, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern bool LogonUser(string user, string domain, string password, uint logonType, uint logonProvider, out IntPtr token);
+        [DllImport("advapi32.dll", SetLastError = true)]
+        static extern bool GetTokenInformation(IntPtr token, int infoClass, IntPtr info, int len, out int retLen);
+        [DllImport("advapi32.dll", SetLastError = true)]
+        static extern bool SetTokenInformation(IntPtr token, int infoClass, ref uint value, int len);
         [DllImport("kernel32.dll", SetLastError = true)] static extern uint WaitForSingleObject(IntPtr h, uint ms);
         [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetExitCodeProcess(IntPtr h, out uint code);
         [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(IntPtr h);
@@ -304,7 +282,7 @@ namespace LibraryPC
             if (!WTSQueryUserToken((uint)sessionId, out userToken)) throw new Win32Exception(Marshal.GetLastWin32Error(), "WTSQueryUserToken (must run as LocalSystem)");
             try
             {
-                if (!DuplicateTokenEx(userToken, MAXIMUM_ALLOWED, IntPtr.Zero, 2 /*SecurityImpersonation*/, 1 /*TokenPrimary*/, out primary))
+                if (!DuplicateTokenEx(userToken, MAXIMUM_ALLOWED, IntPtr.Zero, 2, 1, out primary))
                     throw new Win32Exception(Marshal.GetLastWin32Error(), "DuplicateTokenEx");
                 if (!CreateEnvironmentBlock(out env, primary, false)) env = IntPtr.Zero;
                 var si = new STARTUPINFO();
@@ -336,16 +314,6 @@ namespace LibraryPC
             return 0;
         }
 
-        const uint LOGON32_LOGON_INTERACTIVE = 2, LOGON32_PROVIDER_DEFAULT = 0;
-        const int TokenSessionId = 12, TokenElevationType = 18, TokenLinkedToken = 19;
-
-        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-        static extern bool LogonUser(string user, string domain, string password, uint logonType, uint logonProvider, out IntPtr token);
-        [DllImport("advapi32.dll", SetLastError = true)]
-        static extern bool GetTokenInformation(IntPtr token, int infoClass, IntPtr info, int len, out int retLen);
-        [DllImport("advapi32.dll", SetLastError = true)]
-        static extern bool SetTokenInformation(IntPtr token, int infoClass, ref uint value, int len);
-
         public static void ParseAccount(string raw, out string domain, out string user)
         {
             raw = (raw ?? "").Trim();
@@ -376,19 +344,8 @@ namespace LibraryPC
             finally { if (linked != IntPtr.Zero) CloseHandle(linked); }
         }
 
-        public static int RunElevated(int sessionId, string account, string exe, string args)
+        static int LaunchWithAdminToken(int sessionId, IntPtr userToken, string exe, string args)
         {
-            string pw = Console.In.ReadLine() ?? "";
-            if (string.IsNullOrEmpty(pw) || string.IsNullOrEmpty(account) || !File.Exists(exe))
-            {
-                Console.Error.WriteLine("invalid parameters");
-                return 2;
-            }
-            string domain, user;
-            ParseAccount(account, out domain, out user);
-            IntPtr userToken;
-            if (!LogonUser(user, domain, pw, LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, out userToken))
-                throw new Win32Exception(Marshal.GetLastWin32Error(), "LogonUser failed");
             IntPtr primary = IntPtr.Zero, env = IntPtr.Zero;
             try
             {
@@ -420,7 +377,111 @@ namespace LibraryPC
             {
                 if (env != IntPtr.Zero) DestroyEnvironmentBlock(env);
                 if (primary != IntPtr.Zero) CloseHandle(primary);
-                CloseHandle(userToken);
+            }
+        }
+
+        public static int RunElevated(int sessionId, string account, string exe, string args)
+        {
+            string pw = Console.In.ReadLine() ?? "";
+            if (string.IsNullOrEmpty(pw) || string.IsNullOrEmpty(account) || !File.Exists(exe))
+            {
+                Console.Error.WriteLine("invalid parameters");
+                return 2;
+            }
+            string domain, user;
+            ParseAccount(account, out domain, out user);
+            IntPtr userToken;
+            if (!LogonUser(user, domain, pw, LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, out userToken))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "LogonUser failed");
+            try { return LaunchWithAdminToken(sessionId, userToken, exe, args); }
+            finally { CloseHandle(userToken); }
+        }
+
+        static string RandomComplexPassword(int len)
+        {
+            string[] sets = new[] { "ABCDEFGHJKLMNPQRSTUVWXYZ", "abcdefghijkmnpqrstuvwxyz", "23456789", "!@#%-+=?" };
+            string all = sets[0] + sets[1] + sets[2] + sets[3];
+            var bytes = new byte[len * 2];
+            using (var rng = new System.Security.Cryptography.RNGCryptoServiceProvider()) rng.GetBytes(bytes);
+            var chars = new char[len];
+            for (int i = 0; i < sets.Length; i++) chars[i] = sets[i][bytes[i] % sets[i].Length];
+            for (int i = sets.Length; i < len; i++) chars[i] = all[bytes[i] % all.Length];
+            for (int i = len - 1; i > 0; i--)
+            {
+                int j = bytes[len + i] % (i + 1);
+                char tmp = chars[i]; chars[i] = chars[j]; chars[j] = tmp;
+            }
+            return new string(chars);
+        }
+
+        /// <summary>
+        /// Launches a staff-approved .exe/.msi elevated on the active user's desktop with ZERO UAC prompt
+        /// and WITHOUT running interactive GUIs as LocalSystem. Uses a hidden, disabled-at-rest local helper
+        /// account (LPC_Elevation) enabled only for the LogonUser call with a freshly randomized 28-char password.
+        /// Never touches LabAdmin or Windows LAPS.
+        /// </summary>
+        public static int RunApproved(int sessionId, string exe, string args)
+        {
+            if (sessionId < 0 || string.IsNullOrEmpty(exe) || !File.Exists(exe))
+            {
+                Console.Error.WriteLine("invalid parameters");
+                return 2;
+            }
+            string pw = RandomComplexPassword(28);
+            using (var ctx = new System.DirectoryServices.AccountManagement.PrincipalContext(System.DirectoryServices.AccountManagement.ContextType.Machine))
+            {
+                System.DirectoryServices.AccountManagement.UserPrincipal u = null;
+                IntPtr userToken = IntPtr.Zero;
+                try
+                {
+                    u = System.DirectoryServices.AccountManagement.UserPrincipal.FindByIdentity(ctx, System.DirectoryServices.AccountManagement.IdentityType.SamAccountName, RunnerAccount);
+                    if (u == null)
+                    {
+                        u = new System.DirectoryServices.AccountManagement.UserPrincipal(ctx);
+                        u.SamAccountName = RunnerAccount;
+                        u.Description = "Library PC ephemeral elevation runner (disabled at rest)";
+                        u.UserCannotChangePassword = true;
+                        u.PasswordNeverExpires = true;
+                        u.SetPassword(pw);
+                        u.Enabled = true;
+                        u.Save();
+                    }
+                    else
+                    {
+                        u.SetPassword(pw);
+                        u.Enabled = true;
+                        u.Save();
+                    }
+                    using (var admins = System.DirectoryServices.AccountManagement.GroupPrincipal.FindByIdentity(ctx, System.DirectoryServices.AccountManagement.IdentityType.Sid, "S-1-5-32-544"))
+                    {
+                        if (admins != null && !u.IsMemberOf(admins))
+                        {
+                            admins.Members.Add(u);
+                            admins.Save();
+                        }
+                    }
+                    try
+                    {
+                        Microsoft.Win32.Registry.SetValue(
+                            @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList",
+                            RunnerAccount, 0, Microsoft.Win32.RegistryValueKind.DWord);
+                    }
+                    catch { }
+
+                    if (!LogonUser(RunnerAccount, ".", pw, LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, out userToken))
+                        throw new Win32Exception(Marshal.GetLastWin32Error(), "LogonUser(LPC_Elevation) failed");
+
+                    return LaunchWithAdminToken(sessionId, userToken, exe, args);
+                }
+                finally
+                {
+                    if (userToken != IntPtr.Zero) CloseHandle(userToken);
+                    if (u != null)
+                    {
+                        try { u.Enabled = false; u.Save(); } catch { }
+                        u.Dispose();
+                    }
+                }
             }
         }
     }
@@ -440,7 +501,7 @@ namespace LibraryPC
         [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
         [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandle(string name);
 
-        static HookProc proc; // keep a reference so the GC doesn't collect the delegate
+        static HookProc proc;
         static IntPtr hook;
 
         public static int Run(List<string> args)
@@ -453,11 +514,7 @@ namespace LibraryPC
             if (hook == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "SetWindowsHookEx");
             if (parent > 0)
             {
-                new Thread(() =>
-                {
-                    try { Process.GetProcessById(parent).WaitForExit(); } catch { }
-                    Application.Exit();
-                }) { IsBackground = true }.Start();
+                new Thread(() => { try { Process.GetProcessById(parent).WaitForExit(); } catch { } Application.Exit(); }) { IsBackground = true }.Start();
             }
             new Thread(() => { try { while (Console.In.Read() >= 0) { } } catch { } Application.Exit(); }) { IsBackground = true }.Start();
             Console.WriteLine("keyblock on");
@@ -477,11 +534,11 @@ namespace LibraryPC
                 bool alt = (k.flags & LLKHF_ALTDOWN) != 0;
                 bool ctrl = Down(VK_CONTROL);
                 bool block =
-                    k.vkCode == VK_LWIN || k.vkCode == VK_RWIN ||           // Start menu, Win+R, Win+D, Win+Tab …
-                    (alt && k.vkCode == VK_TAB) ||                          // Alt+Tab
-                    (alt && k.vkCode == VK_ESCAPE) ||                       // Alt+Esc
-                    (alt && k.vkCode == VK_F4) ||                           // Alt+F4
-                    (ctrl && k.vkCode == VK_ESCAPE);                        // Ctrl+Esc, Ctrl+Shift+Esc (Task Manager)
+                    k.vkCode == VK_LWIN || k.vkCode == VK_RWIN ||
+                    (alt && k.vkCode == VK_TAB) ||
+                    (alt && k.vkCode == VK_ESCAPE) ||
+                    (alt && k.vkCode == VK_F4) ||
+                    (ctrl && k.vkCode == VK_ESCAPE);
                 if (block) return (IntPtr)1;
             }
             return CallNextHookEx(hook, nCode, wParam, lParam);
@@ -491,7 +548,6 @@ namespace LibraryPC
     // ------------------------------------------------------------------ peripherals (read-only)
     static class Devices
     {
-        // Kinds of devices a library typically owns. Storage (USB sticks), phones etc. are deliberately not listed.
         static readonly HashSet<string> Classes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "Keyboard", "Mouse", "Monitor", "Camera", "Image", "Media", "AudioEndpoint", "Printer", "Biometric", "SmartCardReader"
@@ -508,9 +564,9 @@ namespace LibraryPC
                     string cls = o["PNPClass"] as string;
                     if (cls == null || !Classes.Contains(cls)) continue;
                     object err = o["ConfigManagerErrorCode"];
-                    if (err != null && Convert.ToUInt32(err) == 45) continue; // 45 = not connected right now
+                    if (err != null && Convert.ToUInt32(err) == 45) continue;
                     string id = o["PNPDeviceID"] as string ?? "";
-                    if (id.StartsWith("ROOT\\", StringComparison.OrdinalIgnoreCase)) continue; // virtual devices
+                    if (id.StartsWith("ROOT\\", StringComparison.OrdinalIgnoreCase)) continue;
                     if (!first) sb.Append(',');
                     first = false;
                     sb.Append("{\"cls\":").Append(Json(cls)).Append(",\"name\":").Append(Json(o["Name"] as string ?? cls)).Append(",\"id\":").Append(Json(id)).Append('}');
@@ -522,10 +578,6 @@ namespace LibraryPC
             return 0;
         }
 
-        /// <summary>
-        /// Prints "change" the moment Windows reports a device plugged in or out (WMI Win32_DeviceChangeEvent), so
-        /// the agent checks at once instead of waiting for its next round. Ends when the parent closes stdin.
-        /// </summary>
         public static int Watch()
         {
             Console.OutputEncoding = Encoding.UTF8;
@@ -554,7 +606,7 @@ namespace LibraryPC
         }
     }
 
-    // ------------------------------------------------------------------ local accounts (guest + admin only)
+    // ------------------------------------------------------------------ local accounts
     static class Accounts
     {
         static string J(string s)
@@ -651,16 +703,8 @@ namespace LibraryPC
     }
 
     // ------------------------------------------------------------------ process protection
-    /// <summary>
-    /// Gives the Library PC processes in the patron's session a security descriptor that lets the patron see them
-    /// (Task Manager shows them) but not end, suspend or change them: "End task" answers "Access is denied".
-    /// SYSTEM and Administrators keep full access, so staff can still end them from an elevated Task Manager.
-    /// The OWNER RIGHTS entry removes the owner's implicit right to change the descriptor back.
-    /// Usage: --protect "Library PC.exe" [LibraryPCService.exe ...] [--pid N ...]   (names: processes outside session 0)
-    /// </summary>
     static class Protector
     {
-        // 0x1FFFFF = PROCESS_ALL_ACCESS; 0x101000 = SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION (name, path, CPU in Task Manager)
         const string Sddl = "D:P(A;;0x1FFFFF;;;SY)(A;;0x1FFFFF;;;BA)(A;;0x101000;;;OW)(A;;0x101000;;;WD)";
         const uint WRITE_DAC = 0x00040000;
         const int SE_KERNEL_OBJECT = 6;
@@ -673,8 +717,8 @@ namespace LibraryPC
         [DllImport("advapi32.dll")]
         static extern uint SetSecurityInfo(IntPtr handle, int objectType, uint info, IntPtr owner, IntPtr group, IntPtr dacl, IntPtr sacl);
         [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
-        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
-        [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr p);
+        [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(IntPtr h);
+        [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr LocalFree(IntPtr p);
 
         public static int Run(List<string> args)
         {
@@ -733,7 +777,7 @@ namespace LibraryPC
                     bool front = p.Id == frontPid;
                     string exe = p.ProcessName + ".exe";
                     string name = null;
-                    try { name = p.MainModule.FileVersionInfo.FileDescription; } catch { } // the program's own name, e.g. "Microsoft Word"
+                    try { name = p.MainModule.FileVersionInfo.FileDescription; } catch { }
                     if (string.IsNullOrWhiteSpace(name)) name = p.ProcessName;
                     string key = exe + "|" + front;
                     if (!seen.Add(key)) continue;
@@ -783,7 +827,7 @@ namespace LibraryPC
 
         public static int Run(List<string> args)
         {
-            SetProcessDPIAware(); // real pixels, so clicks land where the patron's screen shows them
+            SetProcessDPIAware();
             int parent = -1;
             int i = args.IndexOf("--parent");
             if (i >= 0 && i + 1 < args.Count) parent = int.Parse(args[i + 1]);
@@ -796,7 +840,7 @@ namespace LibraryPC
             string line;
             while ((line = Console.ReadLine()) != null)
             {
-                try { Handle(line.Trim().Split(' ')); } catch { /* ignore malformed commands */ }
+                try { Handle(line.Trim().Split(' ')); } catch { }
             }
             return 0;
         }
@@ -813,7 +857,6 @@ namespace LibraryPC
             {
                 case "M":
                 {
-                    // Primary screen is at (0,0) of the virtual desktop; absolute coordinates span the whole virtual desktop.
                     double px = Clamp01(p[1]) * (GetSystemMetrics(SM_CXSCREEN) - 1);
                     double py = Clamp01(p[2]) * (GetSystemMetrics(SM_CYSCREEN) - 1);
                     int vx = GetSystemMetrics(SM_XVIRTUALSCREEN), vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
@@ -1017,3 +1060,19 @@ namespace LibraryPC
         }
     }
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
