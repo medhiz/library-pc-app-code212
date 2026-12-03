@@ -1,8 +1,7 @@
 'use strict';
 /**
  * Windows session helpers for the SYSTEM agent. The privileged Win32 calls
- * (WTSQueryUserToken / CreateProcessAsUser / WTSLogoffSession) live in LibraryPCService.exe.
- * Everything here is locale-independent (SIDs, registry), so it works on French/Arabic/… Windows.
+ * live in LibraryPCService.exe. Everything here is locale-independent (SIDs, registry).
  */
 const { execFile, spawn } = require('child_process');
 
@@ -15,13 +14,11 @@ function run(file, args, timeout = 30_000) {
 
 function createWin({ serviceExe, uiExe, log = console }) {
   return {
-    /** Active console session: { id, user } (id -1 when nobody is at the console). */
     async consoleSession() {
       const r = await run(serviceExe, ['--session'], 10_000);
       try { return JSON.parse(r.stdout.trim()); } catch { return { id: -1, user: '' }; }
     },
 
-    /** Start the lock UI on the user's desktop. onExit fires when the UI process ends. */
     launchUi(sessionId, onExit) {
       const child = spawn(serviceExe, ['--launch', String(sessionId), uiExe, '--from-service'], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       child.stdout.on('data', (d) => { const m = String(d).match(/pid (\d+)/); if (m) child.uiPid = Number(m[1]); });
@@ -37,13 +34,11 @@ function createWin({ serviceExe, uiExe, log = console }) {
       return r.ok;
     },
 
-    /** Full path of a process's executable (to check that a UI connection is really our UI). */
     async processPath(pid) {
       const r = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${Number(pid)} -ErrorAction SilentlyContinue).Path`], 10_000);
       return r.stdout.trim();
     },
 
-    /** { sid, path } of a local account's profile, from HKLM\...\ProfileList. */
     async profileOf(account) {
       const r = await run('reg.exe', ['query', 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList', '/s', '/v', 'ProfileImagePath']);
       let sid = null;
@@ -61,7 +56,6 @@ function createWin({ serviceExe, uiExe, log = console }) {
       return null;
     },
 
-    /** Is the account a member of the local Administrators group (well-known SID S-1-5-32-544)? */
     async isLocalAdmin(account) {
       const r = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction SilentlyContinue).Name"], 15_000);
       const want = String(account).toLowerCase();
@@ -103,7 +97,20 @@ function createWin({ serviceExe, uiExe, log = console }) {
         child.stdin.end(`${String(password || '').replace(/[\r\n]/g, '')}\n`);
       });
     },
+
+    /** Launch a staff-approved .exe/.msi elevated on the active desktop with ZERO UAC prompt (ephemeral LPC_Elevation runner). */
+    async runApproved(sessionId, exe, args = []) {
+      const r = await run(serviceExe, ['--run-approved', String(sessionId), String(exe), ...args.map(String)], 30_000);
+      if (!r.ok) return { ok: false, error: r.stderr.trim() || 'Could not launch elevated app.' };
+      const m = r.stdout.match(/pid (\d+)/);
+      return { ok: true, pid: m ? Number(m[1]) : null };
+    },
   };
 }
 
 module.exports = { createWin };
+
+
+
+
+

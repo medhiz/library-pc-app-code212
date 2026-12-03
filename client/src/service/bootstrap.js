@@ -4,32 +4,16 @@
  * 200 PCs" enough. Deployment settings come from the registry:
  *   HKLM\SOFTWARE\Policies\LibraryPC   – Group Policy (ADMX template in client/installer/admx); wins
  *   HKLM\SOFTWARE\LibraryPC            – MSI properties (msiexec … SERVERURL=… ENROLLMENTCODE=…)
- * Values: ServerUrl, EnrollmentCode, PcNumber, PatronAccount, StaffPasswordHash, CaFile,
- *         ManagePatronAccount (1/0, default 1), ApplyPatronPolicies (1/0, default 1)
- *
- * Steps (all idempotent):
- *   1. %ProgramData%\LibraryPC with safe permissions; config.json from the deployment settings.
- *   2. No device token yet + an enrollment code -> enroll this PC (number from PcNumber or the computer
- *      name) and store the token in secrets.json (SYSTEM/Administrators only). The MSI copy of the code
- *      is deleted afterwards.
- *      No code -> the PC registers itself and waits; staff approve it in the dashboard (PCs > New PCs),
- *      giving it a name and zone, and the PC picks up its own device token within a minute.
- *   3. Patron account (standard user) + automatic sign-in – only once the PC is enrolled, so an
- *      unconfigured PC stays at the Windows sign-in screen instead of showing an open desktop.
- *   4. applyPatronPolicies(sid): the account restrictions, written into the patron's registry hive at
- *      every sign-in (works for local accounts, which domain Group Policy user settings don't reach).
  */
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const crypto = require('crypto');
 const { execFile } = require('child_process');
 
 const POLICY_KEY = 'HKLM\\SOFTWARE\\Policies\\LibraryPC';
 const MSI_KEY = 'HKLM\\SOFTWARE\\LibraryPC';
 const WINLOGON = 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon';
 
-// Restrictions for the patron account (same list as deploy/setup-pc.ps1 and the setup guide).
 const PATRON_POLICIES = [
   ['Microsoft\\Windows\\CurrentVersion\\Policies\\System', 'DisableTaskMgr', 1],
   ['Microsoft\\Windows\\CurrentVersion\\Policies\\System', 'DisableLockWorkstation', 1],
@@ -54,7 +38,6 @@ function defaultRun(file, args, opts = {}) {
   });
 }
 
-/** Parse `reg query KEY` output into { name: value } (REG_DWORD -> number). */
 function parseReg(stdout) {
   const out = {};
   for (const line of stdout.split(/\r?\n/)) {
@@ -97,7 +80,6 @@ function createBootstrap({ run = defaultRun, post = postJson, log = console, dat
     const fresh = !fs.existsSync(dataDir);
     for (const d of [dataDir, state, logs]) fs.mkdirSync(d, { recursive: true });
     if (fresh || !fs.existsSync(path.join(dataDir, '.acl'))) {
-      // Folder: SYSTEM + Administrators full, Users read (config.json). state\, logs\, secrets.json: SYSTEM + Administrators only.
       await run('icacls.exe', [dataDir, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-32-545:(OI)(CI)RX']);
       for (const d of [state, logs]) await run('icacls.exe', [d, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F']);
       fs.writeFileSync(path.join(dataDir, '.acl'), '1');
@@ -110,7 +92,6 @@ function createBootstrap({ run = defaultRun, post = postJson, log = console, dat
     await run('icacls.exe', [f, '/inheritance:r', '/grant:r', '*S-1-5-18:F', '*S-1-5-32-544:F']);
   }
 
-  /** Returns { configured, enrolled, settings } – configured = config.json + device token present. */
   async function apply() {
     if (process.platform !== 'win32' && run === defaultRun) return { configured: false, reason: 'not Windows' };
     const s = await deploySettings();
@@ -132,7 +113,6 @@ function createBootstrap({ run = defaultRun, post = postJson, log = console, dat
     let secretsChanged = false;
     if (s.StaffPasswordHash && secrets.staffPasswordHash !== s.StaffPasswordHash) { secrets.staffPasswordHash = s.StaffPasswordHash; secretsChanged = true; }
 
-    // Enroll when there is no token yet.
     if (!secrets.deviceToken && s.EnrollmentCode && cfg.serverUrl) {
       let number = cfg.pcNumber;
       if (!number) { const m = hostname().match(/(\d+)\s*$/); if (m) number = parseInt(m[1], 10); }
@@ -149,7 +129,7 @@ function createBootstrap({ run = defaultRun, post = postJson, log = console, dat
             secretsChanged = true;
             if (cfg.pcId !== r.body.pcId || cfg.pcNumber !== r.body.number) { cfg.pcId = r.body.pcId; cfg.pcNumber = r.body.number; writeJson(cfgFile, cfg); }
             log.info(`[bootstrap] enrolled as ${r.body.pcId}`);
-            await run('reg.exe', ['delete', MSI_KEY, '/v', 'EnrollmentCode', '/f']); // the MSI copy is no longer needed
+            await run('reg.exe', ['delete', MSI_KEY, '/v', 'EnrollmentCode', '/f']);
           } else {
             log.warn(`[bootstrap] enrollment refused (${r.status}): ${r.body.message || ''}`);
           }
@@ -158,7 +138,7 @@ function createBootstrap({ run = defaultRun, post = postJson, log = console, dat
         }
       }
     }
-    // No code: register and wait for staff – they scan the setup QR on the screen (or approve in PCs > New PCs).
+
     let offline = false;
     if (!secrets.deviceToken && !s.EnrollmentCode && cfg.serverUrl && (/^https:\/\//.test(cfg.serverUrl) || cfg.devMode)) {
       const base = cfg.serverUrl.replace(/\/+$/, '');
@@ -171,10 +151,9 @@ function createBootstrap({ run = defaultRun, post = postJson, log = console, dat
           const r = await post(`${base}/api/devices/register`, { hostname: hostname(), pcNumber: number || null }, { ca });
           if (r.status === 200 && r.body.requestToken) {
             secrets.requestToken = r.body.requestToken;
-            // QR code + short code shown on the lock screen: staff scan it and tap the PC's place on the map.
             if (r.body.setupCode) secrets.setup = { code: r.body.setupCode, url: r.body.setupUrl, qrSvg: r.body.qrSvg || null };
             secretsChanged = true;
-            log.info(`[bootstrap] registered – waiting for staff (setup code ${r.body.setupCode || '–'}; or PCs > New PCs in the dashboard)`);
+            log.info(`[bootstrap] registered – waiting for staff (setup code ${r.body.setupCode || '–'})`);
           } else log.warn(`[bootstrap] registration refused (${r.status}): ${r.body.message || ''}`);
         } else if (secrets.requestToken) {
           const r = await post(`${base}/api/devices/register/status`, { requestToken: secrets.requestToken }, { ca });
@@ -202,22 +181,14 @@ function createBootstrap({ run = defaultRun, post = postJson, log = console, dat
 
     const enrolled = !!secrets.deviceToken;
     const configured = enrolled && !!cfg.serverUrl;
-    // Waiting to be placed by staff: the service shows the setup QR on the (locked) lock screen.
     const setup = !enrolled && secrets.requestToken && secrets.setup ? secrets.setup : null;
     const manage = s.ManagePatronAccount === undefined ? true : Number(s.ManagePatronAccount) !== 0;
-    // Automatic patron sign-in also while waiting for setup: the lock screen covers everything and the
-    // service logs the patron off if it can't keep the lock screen running.
     if (manage) await ensurePatronSignIn(cfg.patronAccount || 'Patron', configured || !!setup);
     return { configured, enrolled, settings: s, setup, rejected: !enrolled && !secrets.requestToken && !!secrets.requestRejectedAt, online: !offline };
   }
 
-  /**
-   * Patron account + automatic sign-in. While the PC is not configured, automatic sign-in is turned
-   * off, so nobody gets an unlocked desktop.
-   */
   async function ensurePatronSignIn(account, enable) {
     const wl = parseReg((await run('reg.exe', ['query', WINLOGON])).stdout);
-    // The guest (patron) account has NO password (v2 marker); older installs had a random one and are converted once.
     const blankMarker = path.join(dataDir, 'state', 'patron-nopassword');
     const active = String(wl.AutoAdminLogon) === '1' && String(wl.DefaultUserName || '').toLowerCase() === account.toLowerCase() && fs.existsSync(blankMarker);
     if (!enable) {
@@ -228,14 +199,11 @@ function createBootstrap({ run = defaultRun, post = postJson, log = console, dat
       return;
     }
     if (active) {
-      // Older installs turned automatic sign-in on: turn it off so the account list shows when the PC starts.
       await run('reg.exe', ['add', WINLOGON, '/v', 'AutoAdminLogon', '/t', 'REG_SZ', '/d', '0', '/f']);
       log.info('[bootstrap] automatic sign-in turned off (the account list shows at start-up)');
       return;
     }
     if (!/^[A-Za-z0-9._-]{1,20}$/.test(account)) { log.warn(`[bootstrap] invalid patron account name "${account}"`); return; }
-    // No password: patrons never type one, and Windows only allows blank-password accounts at the PC itself
-    // (not over the network). The account may not change its own password; any other change is undone by the service.
     const ps = `
       $ErrorActionPreference = 'Stop'
       $name = $env:LPC_ACCOUNT
@@ -255,29 +223,21 @@ function createBootstrap({ run = defaultRun, post = postJson, log = console, dat
     if (!r.ok) { log.warn(`[bootstrap] patron account setup failed: ${r.stderr.trim()}`); return; }
     const g = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psGroups], { env });
     if (!g.ok) log.warn(`[bootstrap] patron account groups: ${g.stderr.trim()}`);
-    // No automatic sign-in: when the PC turns on, the Windows account list appears and the person picks the account.
     for (const [name, value] of [['AutoAdminLogon', '0'], ['DefaultUserName', account], ['DefaultDomainName', '.'], ['ForceAutoLogon', '0']]) {
       await run('reg.exe', ['add', WINLOGON, '/v', name, '/t', 'REG_SZ', '/d', value, '/f']);
     }
-    // Empty password for the automatic sign-in (reg.exe can't write an empty string with /d "", so via PowerShell).
     await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Set-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon' -Name DefaultPassword -Value '' -Type String`]);
     await run('reg.exe', ['add', 'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System', '/v', 'HideFastUserSwitching', '/t', 'REG_DWORD', '/d', '1', '/f']);
     try { fs.mkdirSync(path.dirname(blankMarker), { recursive: true }); fs.writeFileSync(blankMarker, '1'); } catch { /* next time */ }
-    log.info(`[bootstrap] guest account "${account}" ready: no password, automatic sign-in`);
+    log.info(`[bootstrap] guest account "${account}" ready: no password`);
   }
 
-  /** Remove a password someone put on the guest account (the service undoes it at once). */
   async function clearPatronPassword(account) {
     if (!/^[A-Za-z0-9._-]{1,20}$/.test(account)) return false;
     const r = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '([ADSI]"WinNT://./$env:LPC_ACCOUNT,user").SetPassword(\'\')'], { env: { ...process.env, LPC_ACCOUNT: account } });
     return r.ok;
   }
 
-  /**
-   * Write the patron restrictions into the signed-in patron's hive (HKU\<SID>).
-   * taskManager: true lets the patron open Task Manager; the service protects the Library PC processes,
-   * so "End task" on them is refused.
-   */
   async function applyPatronPolicies(sid, { taskManager = false, securityLevel = 'high' } = {}) {
     if (!/^S-1-5-21-[\d-]+$/.test(String(sid))) return false;
     const root = `HKU\\${sid}\\Software`;
@@ -285,7 +245,7 @@ function createBootstrap({ run = defaultRun, post = postJson, log = console, dat
       await run('reg.exe', ['add', `${root}\\${key}`, '/v', name, '/t', 'REG_DWORD', '/d', String(value), '/f']);
     }
     const listKey = `${root}\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer\\DisallowRun`;
-    await run('reg.exe', ['delete', listKey, '/f']); // start the list fresh (an older list may still name taskmgr.exe)
+    await run('reg.exe', ['delete', listKey, '/f']);
     const list = disallowRun({ taskManager, securityLevel });
     for (let i = 0; i < list.length; i++) {
       await run('reg.exe', ['add', listKey, '/v', String(i + 1), '/t', 'REG_SZ', '/d', list[i], '/f']);
@@ -293,8 +253,21 @@ function createBootstrap({ run = defaultRun, post = postJson, log = console, dat
     return true;
   }
 
-  /** Turn the guest auto-sign-in on or off (used when staff switch to the admin account at the PC). */
-  /** Sign the guest back in automatically after the app ends a session (on), or leave the account list (off). */
+  /** Register Windows Explorer right-click menu on .exe and .msi files to open our Verification Window directly. */
+  async function registerContextMenu(uiExe) {
+    if ((process.platform !== 'win32' && run === defaultRun) || !uiExe) return false;
+    const exe = path.resolve(uiExe);
+    const label = 'Install / Run with Staff Approval (code212)';
+    for (const progId of ['exefile', 'Msi.Package']) {
+      const base = `HKLM\\SOFTWARE\\Classes\\${progId}\\shell\\LibraryPCApprove`;
+      await run('reg.exe', ['add', base, '/ve', '/t', 'REG_SZ', '/d', label, '/f']);
+      await run('reg.exe', ['add', base, '/v', 'Icon', '/t', 'REG_SZ', '/d', exe, '/f']);
+      await run('reg.exe', ['add', `${base}\\command`, '/ve', '/t', 'REG_SZ', '/d', `"${exe}" --request-file="%1"`, '/f']);
+    }
+    log.info('[bootstrap] Explorer right-click menu registered for .exe and .msi');
+    return true;
+  }
+
   async function setForceAutoLogon(on) {
     const r = await run('reg.exe', ['add', WINLOGON, '/v', 'ForceAutoLogon', '/t', 'REG_SZ', '/d', on ? '1' : '0', '/f']);
     if (!r.ok) log.warn(`[autologon] could not set ForceAutoLogon ${on ? 'on' : 'off'}: ${r.stderr.trim()}`);
@@ -307,13 +280,6 @@ function createBootstrap({ run = defaultRun, post = postJson, log = console, dat
     return r.ok;
   }
 
-  /**
-   * Lock or unlock the Windows "Uninstall" button for Library PC. We do NOT bake this into the MSI, so a
-   * freshly installed PC can still be removed the normal way (Settings / Control Panel) until staff link it
-   * to the dashboard. Once the PC is enrolled, the service sets NoRemove/NoModify so the app can then only be
-   * removed the sanctioned ways (dashboard button or the offline uninstall code). msiexec /x still works, so
-   * both of those keep working. Found by DisplayName, like the sanctioned uninstall.
-   */
   async function setUninstallLock(on) {
     if (process.platform !== 'win32' && run === defaultRun) return false;
     const val = on ? '1' : '0';
@@ -328,7 +294,6 @@ function createBootstrap({ run = defaultRun, post = postJson, log = console, dat
     return r.ok;
   }
 
-  /** Forget this PC's key and request, so on the next start it registers again like a new PC (waits for staff approval). */
   async function resetEnrollment() {
     const f = path.join(dataDir, 'secrets.json');
     const secrets = readJson(f) || {};
@@ -338,21 +303,13 @@ function createBootstrap({ run = defaultRun, post = postJson, log = console, dat
     return true;
   }
 
-  return { apply, deploySettings, applyPatronPolicies, ensurePatronSignIn, clearPatronPassword, setAutoLogon, setForceAutoLogon, setUninstallLock, resetEnrollment };
+  return { apply, deploySettings, applyPatronPolicies, registerContextMenu, ensurePatronSignIn, clearPatronPassword, setAutoLogon, setForceAutoLogon, setUninstallLock, resetEnrollment };
 }
 
-// Always, at any security level: patrons can't install apps from the Microsoft Store (they are non-admins, so
-// they can't install other software either), and USB auto-run is off. These never relax.
 const BASE_POLICIES = [
   ['Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer', 'RemoveWindowsStore', 1],
   ['Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer', 'NoDriveTypeAutoRun', 255],
 ];
-/**
- * Patron account restrictions by security level:
- *   high – full lockdown (no Task Manager, Settings, Run, cmd, shutdown…), the default
- *   low  – relaxed: the strict restrictions are cleared, so patrons may use Task Manager, Settings, etc.
- * Both levels still block installing apps and still protect the Library PC app (that protection is separate).
- */
 const patronPolicies = ({ taskManager = false, securityLevel = 'high' } = {}) => {
   if (securityLevel === 'low') {
     const cleared = PATRON_POLICIES.filter(([, n]) => n !== 'NoDriveTypeAutoRun').map(([k, n]) => [k, n, 0]);
@@ -364,3 +321,9 @@ const patronPolicies = ({ taskManager = false, securityLevel = 'high' } = {}) =>
 const disallowRun = ({ taskManager = false, securityLevel = 'high' } = {}) => (securityLevel === 'low' ? [] : DISALLOW_RUN.filter((x) => !(taskManager && x === 'taskmgr.exe')));
 
 module.exports = { createBootstrap, parseReg, postJson, PATRON_POLICIES, DISALLOW_RUN, patronPolicies, disallowRun, POLICY_KEY, MSI_KEY };
+
+
+
+
+
+

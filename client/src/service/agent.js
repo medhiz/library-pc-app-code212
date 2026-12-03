@@ -8,7 +8,7 @@
  *   - logs the patron off if the lock UI can't be kept running while the PC should be locked,
  *   - at session end: tells the UI to lock, logs the patron off, removes session-only MSIs and wipes the profile as SYSTEM,
  *   - handles multi-method staff verification (Passkey QR, One-Time Code, Per-PC 30s TOTP, Windows/AD/LAPS, legacy staff password)
- *     and student app-install / dev-tool elevation requests.
+ *     and zero-UAC student app-install / dev-tool elevation requests via the ephemeral LPC_Elevation runner.
  */
 const fs = require('fs');
 const path = require('path');
@@ -456,15 +456,15 @@ class Agent extends EventEmitter {
     if (!info.ok) return info;
     const matched = this.matchApprovedDevApp(filePath, info.sha256);
     if (!matched) return { ok: false, error: 'This app is not on the pre-approved list. Ask staff to approve it.' };
-    this.log.info(`[dev-app] launching pre-approved app: ${matched.name} (${filePath})`);
+    this.log.info(`[dev-app] launching pre-approved app elevated: ${matched.name} (${filePath})`);
     if (this.cfg.devMode || process.platform !== 'win32') {
       this.emit('dev-app-launch', { name: matched.name, path: filePath });
       return { ok: true, name: matched.name, simulated: true };
     }
-    // Launch on the patron's desktop (or let Windows run the whitelisted executable directly).
-    const s = this.win ? await this.win.consoleSession().catch(() => null) : null;
-    if (this.serviceMode && s && s.id >= 0 && this.win && this.win.launchUi) {
-      execFile(this.helperExe(), ['--launch', String(s.id), filePath], { windowsHide: true }, () => {});
+    const s = this.win ? await this.win.consoleSession().catch(() => ({ id: -1 })) : { id: -1 };
+    if (this.serviceMode && s.id >= 0 && this.win && this.win.runApproved) {
+      const r = await this.win.runApproved(s.id, filePath, []);
+      if (!r.ok) return r;
     }
     return { ok: true, name: matched.name };
   }
@@ -496,7 +496,6 @@ class Agent extends EventEmitter {
   async executeApprovedFile({ filePath, fileSha256 = '', keepApp = false, username = '', password = '', by = 'staff' }) {
     const fp = String(filePath || '').trim();
     if (!fp) return { ok: false, error: 'No file specified.' };
-    // Re-verify SHA-256 right before launch (prevents TOCTOU file swap between request & approval).
     if (fileSha256) {
       const check = await this.inspectFile(fp);
       if (!check.ok || check.sha256.toLowerCase() !== String(fileSha256).toLowerCase()) {
@@ -510,7 +509,7 @@ class Agent extends EventEmitter {
       return { ok: true, simulated: true };
     }
     const ext = path.extname(fp).toLowerCase();
-    // Non-interactive silent MSI install as SYSTEM (zero interactive GUI exposure).
+    // Silent non-interactive MSI install as SYSTEM (zero GUI exposure, tracks temporary ProductCode).
     if (ext === '.msi' && !username) {
       const before = keepApp ? [] : await this.listInstalledMsiGuids();
       const res = await new Promise((resolve) => {
@@ -523,22 +522,24 @@ class Agent extends EventEmitter {
         const after = await this.listInstalledMsiGuids();
         const beforeSet = new Set(before);
         const added = after.filter((g) => !beforeSet.has(g));
-        if (added.length) {
-          this.tempMsiCodes.push(...added);
-          this.saveTempMsis();
-        }
+        if (added.length) { this.tempMsiCodes.push(...added); this.saveTempMsis(); }
       }
       return { ok: true };
     }
-    // Interactive .exe or .msi: NEVER run as LocalSystem; launch using verified Windows Admin token!
+    const s = this.win ? await this.win.consoleSession().catch(() => ({ id: -1 })) : { id: -1 };
+    if (s.id < 0) return { ok: false, error: 'No active desktop session.' };
+    const exe = ext === '.msi' ? 'msiexec.exe' : fp;
+    const args = ext === '.msi' ? ['/i', fp] : [];
+    // If staff verified with explicit Windows/AD/LAPS credentials, launch under those credentials.
     if (username && password && this.win && this.win.runElevated) {
-      const s = await this.win.consoleSession().catch(() => ({ id: -1 }));
-      if (s.id < 0) return { ok: false, error: 'No active desktop session.' };
-      const exe = ext === '.msi' ? 'msiexec.exe' : fp;
-      const args = ext === '.msi' ? ['/i', fp] : [];
       return this.win.runElevated(s.id, username, password, exe, args);
     }
-    return { ok: false, error: 'Interactive .exe files require Windows/AD Admin verification (or use an .msi package for remote silent install).' };
+    // Otherwise (Dashboard / Passkey QR / One-Time Code / Offline TOTP approval):
+    // launch elevated on the student's desktop with ZERO UAC prompt via ephemeral LPC_Elevation runner.
+    if (this.win && this.win.runApproved) {
+      return this.win.runApproved(s.id, exe, args);
+    }
+    return { ok: false, error: 'Elevation helper not available on this PC.' };
   }
 
   async handleElevationDecision(cmd) {
@@ -552,7 +553,7 @@ class Agent extends EventEmitter {
       this.sendUi({
         type: 'notice',
         title: r.ok ? 'Approved by staff' : 'Could not run approved file',
-        text: r.ok ? `${path.basename(cmd.filePath)} was approved by ${cmd.by}${cmd.keepApp ? ' (kept permanently)' : ' (this session only)'}.` : r.error,
+        text: r.ok ? `${path.basename(cmd.filePath)} was launched with admin rights (approved by ${cmd.by}${cmd.keepApp ? ', kept permanently' : ', this session only'}).` : r.error,
         level: r.ok ? 'info' : 'warn',
         autoCloseMs: 15_000,
       });
@@ -567,14 +568,12 @@ class Agent extends EventEmitter {
     }
   }
 
-  /** Multi-method code verification: Online One-Time Staff Code -> Offline 30s TOTP -> Legacy staff password. */
   async verifyStaffCode({ code = '', purpose = 'staff', action = 'maintenance', minutes = 30, filePath = '', fileSha256 = '', keepApp = false } = {}) {
     const locked = this.limiter.lockedForMs();
     if (locked) return { ok: false, error: `Too many wrong attempts. Try again in ${Math.ceil(locked / MIN)} min.` };
     const entered = String(code || '').trim();
     if (!entered) return { ok: false, error: 'Enter a code or password.' };
 
-    // Legacy offline codes on lock screen (only for staff purpose)
     if (purpose === 'staff') {
       if (this.isUninstallCode(entered)) { this.limiter.success(); this.uninstallSelf('uninstall code at the PC'); return { ok: true, uninstall: true }; }
       if (this.isAdminCode(entered)) { this.limiter.success(); return this.doAdminSwitch('admin code at the PC'); }
@@ -583,21 +582,12 @@ class Agent extends EventEmitter {
 
     let by = null;
     let method = '';
-    // 1. Try online single-use staff OTP if 6 digits & server reachable
     if (/^\d{6}$/.test(entered) && this.client && typeof this.client.verifyOtp === 'function') {
       const r = await this.client.verifyOtp(entered, purpose);
       if (r && r.ok) { by = r.by || 'staff'; method = 'one-time code'; }
     }
-    // 2. Offline backup: per-PC 30-second rotating TOTP
-    if (!by && this.isTotp(entered)) {
-      by = 'offline TOTP';
-      method = 'totp';
-    }
-    // 3. Fallback: local staffPasswordHash
-    if (!by && this.cfg.staffPasswordHash && verifyPassword(entered, this.cfg.staffPasswordHash)) {
-      by = 'staff password';
-      method = 'password';
-    }
+    if (!by && this.isTotp(entered)) { by = 'offline TOTP'; method = 'totp'; }
+    if (!by && this.cfg.staffPasswordHash && verifyPassword(entered, this.cfg.staffPasswordHash)) { by = 'staff password'; method = 'password'; }
     if (!by) {
       this.limiter.fail();
       return { ok: false, error: 'Invalid code or password.' };
@@ -606,7 +596,6 @@ class Agent extends EventEmitter {
     return this.executeVerifiedAction({ action, minutes, filePath, fileSha256, keepApp, by, method });
   }
 
-  /** Windows Local Admin / AD Technician / Windows LAPS verification via LibraryPCService.exe --verify-windows. */
   async verifyWindowsAuth({ username = '', password = '', action = 'maintenance', minutes = 30, filePath = '', fileSha256 = '', keepApp = false } = {}) {
     const locked = this.limiter.lockedForMs();
     if (locked) return { ok: false, error: `Too many wrong attempts. Try again in ${Math.ceil(locked / MIN)} min.` };
@@ -858,7 +847,6 @@ class Agent extends EventEmitter {
       .catch((e) => { this._updating = false; this._updateFailAt = this.now(); this._updateFailVer = u.version; this.log.warn('[update] failed', e.message); });
   }
 
-  /** Sync local hashes of offline codes + per-PC TOTP secret (stored in SYSTEM-only state folder). */
   syncUninstallCode() {
     const srv = this.client.server || {};
     this._syncCode('uninstall', srv.uninstallCode, this.uninstallFile, (h) => { this.uninstallHash = h; });
@@ -1156,6 +1144,7 @@ async function main() {
   }, 30_000);
   startProtection(serviceExe, uiExe, cfg, log);
   boot.setUninstallLock(true).catch(() => {});
+  if (boot.registerContextMenu) boot.registerContextMenu(uiExe).catch(() => {});
   setInterval(() => { boot.apply().catch((e) => log.warn('[agent] periodic setup', e.message)); }, 30 * 60_000);
 
   const server = createUiServer({ port: cfg.uiPort || undefined });
