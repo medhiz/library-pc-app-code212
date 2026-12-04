@@ -349,13 +349,13 @@ namespace LibraryPC
             IntPtr primary = IntPtr.Zero, env = IntPtr.Zero;
             try
             {
-                using (var id = new System.Security.Principal.WindowsIdentity(userToken))
+                primary = GetElevatedPrimaryToken(userToken);
+                using (var id = new System.Security.Principal.WindowsIdentity(primary))
                 {
                     var pr = new System.Security.Principal.WindowsPrincipal(id);
                     if (!pr.IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))
                         throw new UnauthorizedAccessException("Account is not an administrator");
                 }
-                primary = GetElevatedPrimaryToken(userToken);
                 uint sid = (uint)sessionId;
                 if (!SetTokenInformation(primary, TokenSessionId, ref sid, 4))
                     throw new Win32Exception(Marshal.GetLastWin32Error(), "SetTokenInformation(TokenSessionId)");
