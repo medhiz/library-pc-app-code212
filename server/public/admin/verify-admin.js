@@ -1,11 +1,8 @@
-
-
-
-
 /* Dashboard V1 Verification Module:
    - Live Install & Elevation Request popup + list
    - One-Time Staff Code generator
    - Staff WebAuthn Passkey registration & management
+   - Master Offline Staff Authenticator (Superadmin-only QR + Rotate)
    - Pre-Approved Lab Dev Tools (XAMPP, VMware, …) CRUD */
 (function () {
   'use strict';
@@ -15,6 +12,7 @@
 
   let devApps = [];
   let currentPopup = null;
+  let masterTotpHideTimer = null;
 
   function b64uToBytes(s) {
     const pad = '='.repeat((4 - (s.length % 4)) % 4);
@@ -30,6 +28,7 @@
 
   // ------------------------------------------------------------ Approvals tab
   async function show() {
+    ensureMasterTotpPanel();
     fillOtpPcSelect();
     await Promise.all([loadElevations(), loadPasskeys()]);
     if ($('#otpPanel')) $('#otpPanel').hidden = !L().may('elevation');
@@ -74,6 +73,49 @@
         <div class="actions" style="margin:0">${actions}</div>
       </div>`;
     }).join('') || '<p class="muted small">No requests right now.</p>';
+  }
+
+  // ------------------------------------------------------------ Master Offline Authenticator (Superadmin only)
+  function ensureMasterTotpPanel() {
+    if ($('#masterTotpPanel') || !$('#tab-verify')) return;
+    const div = document.createElement('div');
+    div.id = 'masterTotpPanel';
+    div.className = 'panel form su-only';
+    div.innerHTML = `
+      <h2>Master Offline Authenticator (All PCs)</h2>
+      <p class="muted">Scan this QR code <b>once</b> into Google Authenticator, 2FAS, Bitwarden, or Yubico Authenticator on your phone or USB YubiKey. Its 30-second 6-digit code unlocks the Staff dialog and approves student Rights <b>100% offline on any PC</b>.</p>
+      <div class="actions">
+        <button type="button" class="btn" id="masterTotpShowBtn">🔐 Show Authenticator QR</button>
+        <button type="button" class="btn danger" id="masterTotpRotateBtn">↻ Rotate Master Key</button>
+      </div>
+      <div id="masterTotpBox" style="margin-top:12px"></div>`;
+    $('#tab-verify').appendChild(div);
+
+    const renderMasterQr = (r) => {
+      const esc = L().esc;
+      $('#masterTotpBox').innerHTML = `
+        <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2)">
+          <img src="${esc(r.qrDataUrl)}" alt="Master Authenticator QR" style="width:180px;height:180px;background:#fff;padding:8px;border-radius:10px">
+          <div style="flex:1;min-width:220px">
+            <p style="margin:0 0 8px"><b>Scan in Google Authenticator / Yubico Authenticator</b><br><span class="muted small">Account: ${esc(r.issuer)}:${esc(r.label)} · 30 s · 6 digits</span></p>
+            <div class="pwbox"><span class="muted small">Base32 Key</span><code id="masterTotpB32">${esc(r.base32)}</code><button type="button" class="btn secondary small" id="masterTotpCopy">Copy</button></div>
+            <p class="small" style="color:var(--danger);margin:8px 0 0">⚠ Keep this secret private — anyone with this code can unlock any lab PC offline. Hidden automatically in 90 seconds; this view was logged.</p>
+          </div>
+        </div>`;
+      $('#masterTotpCopy').onclick = () => navigator.clipboard.writeText($('#masterTotpB32').textContent).then(() => L().toast('Master key copied')).catch(() => {});
+      clearTimeout(masterTotpHideTimer);
+      masterTotpHideTimer = setTimeout(() => { if ($('#masterTotpBox')) $('#masterTotpBox').innerHTML = ''; }, 90_000);
+    };
+
+    $('#masterTotpShowBtn').onclick = () => L().act(async () => {
+      renderMasterQr(await L().api('GET', '/api/admin/master-totp'));
+    });
+    $('#masterTotpRotateBtn').onclick = async () => {
+      if (!await window.LPC_confirm('Rotate the Master Offline Authenticator key? Old phones and YubiKeys will stop working once PCs receive the new key.')) return;
+      L().act(async () => {
+        renderMasterQr(await L().api('POST', '/api/admin/master-totp/rotate'));
+      }, 'Master key rotated and pushed to all online PCs');
+    };
   }
 
   // ------------------------------------------------------------ Live Approval Popup
@@ -264,7 +306,6 @@
     });
   }
 
-  // Wiring
   if ($('#elevStatusFilter')) $('#elevStatusFilter').onchange = loadElevations;
   if ($('#elevRefreshBtn')) $('#elevRefreshBtn').onclick = loadElevations;
   if ($('#elevList')) {

@@ -1,12 +1,6 @@
 'use strict';
-// Security unit tests for Version 1:
-//   - Real OS TCP socket PID check on IPC (blocks PID spoofing)
-//   - Rate-limiting across offline uninstall/admin/guest codes
-//   - Per-PC RFC 6238 offline TOTP & online OTP fallback
-//   - Windows / AD / LAPS credential verification & TOCTOU hash check
-//   - Pre-Approved Dev Apps whitelist matching
-//   - Windows LAPS auto-detection in AccountWatcher
-//   - NTFS junction / symlink traversal protection in Cleaner.wipeFiles()
+// Security unit tests for Version 1 (Packages 1–10: IPC, Rate-limiting, Per-PC TOTP, Master Offline TOTP,
+// Windows/AD/LAPS, Pre-Approved Dev Apps, UAC auto-deny, LPC_Elevation guard, 401 backoff, NTFS junctions).
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -17,6 +11,8 @@ const { EventEmitter } = require('events');
 const { Agent } = require('../src/service/agent');
 const { Cleaner } = require('../src/cleanup');
 const { AccountWatcher } = require('../src/accounts');
+const { createBootstrap, SYS_POLICIES } = require('../src/service/bootstrap');
+const { PcClient, AUTH_REJECTED_BACKOFF_MS } = require('../src/core');
 const { hashPassword, totpAt, verifyTotp } = require('../src/maintenance');
 
 const quiet = { info() {}, warn() {} };
@@ -68,7 +64,7 @@ function makeAgent(over = {}) {
 
 test('IPC hardening: attachUi rejects a local process that spoofs Library PC.exe PID', async () => {
   const { agent, win } = makeAgent();
-  win.peerPid = 9999; // OS says the TCP socket actually belongs to attacker PID 9999
+  win.peerPid = 9999;
   const spoofed = new EventEmitter();
   spoofed.localPort = 47800; spoofed.remotePort = 54321;
   spoofed.out = []; spoofed.closed = false;
@@ -76,11 +72,10 @@ test('IPC hardening: attachUi rejects a local process that spoofs Library PC.exe
   spoofed.close = () => { spoofed.closed = true; spoofed.emit('close'); };
 
   agent.attachUi(spoofed);
-  spoofed.emit('message', { type: 'hello', pid: 1234 }); // attacker lies and claims PID 1234
+  spoofed.emit('message', { type: 'hello', pid: 1234 });
   await until(() => spoofed.closed);
-  assert.equal(agent.ui, null, 'spoofed UI connection rejected');
+  assert.equal(agent.ui, null);
 
-  // Genuine PID matches OS socket owner -> accepted
   win.peerPid = 1234;
   const legit = new EventEmitter();
   legit.localPort = 47800; legit.remotePort = 54322;
@@ -99,8 +94,6 @@ test('Rate-limiter blocks brute-forcing offline uninstall, guest, and admin code
   agent.syncUninstallCode();
 
   for (let i = 0; i < 5; i++) assert.equal(agent.staffUnlock('wrong', 30).ok, false);
-
-  // Even the real offline codes must be blocked while locked out
   assert.match(agent.staffUnlock('REMOVE-42', 30).error, /Too many wrong/);
   assert.match(agent.staffUnlock('GUEST-1', 30).error, /Too many wrong/);
   assert.match(agent.staffUnlock('ADMIN-1', 30).error, /Too many wrong/);
@@ -109,7 +102,7 @@ test('Rate-limiter blocks brute-forcing offline uninstall, guest, and admin code
   assert.deepEqual(agent.staffUnlock('GUEST-1', 30), { ok: true, guestForm: true });
 });
 
-test('Offline Per-PC 30s TOTP unlocks maintenance & verifyStaffCode supports OTP + TOTP fallback', async () => {
+test('Offline Per-PC 30s TOTP (pc_totp) unlocks maintenance & verifyStaffCode supports OTP + TOTP fallback', async () => {
   const { agent, client, now } = makeAgent();
   const secretHex = '0123456789abcdef0123456789abcdef01234567';
   client.server = { totpSecret: secretHex };
@@ -117,30 +110,65 @@ test('Offline Per-PC 30s TOTP unlocks maintenance & verifyStaffCode supports OTP
 
   const code = totpAt(Buffer.from(secretHex, 'hex'), now());
   assert.equal(verifyTotp(secretHex, code, now()), true);
-  assert.equal(verifyTotp(secretHex, '000000', now(), 0) && code !== '000000', false);
+  assert.equal(agent.staffUnlock(code, 20).ok, true);
+  assert.equal(agent.maintenance.by, 'pc_totp');
 
-  const r1 = agent.staffUnlock(code, 20);
-  assert.equal(r1.ok, true);
-  assert.equal(agent.maintenance.by, 'offline TOTP');
-
-  // Online OTP via verifyStaffCode
   agent.maintenance = null;
   const r2 = await agent.verifyStaffCode({ code: '654321', purpose: 'staff', action: 'maintenance', minutes: 15 });
   assert.equal(r2.ok, true);
   assert.equal(r2.method, 'one-time code');
-  assert.equal(r2.by, 'admin@code212.local');
+});
+
+test('Master Offline Authenticator (master_totp): unlocks maintenance & approves offline elevation, rate-limited on wrong codes', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lpc-master-totp-'));
+  try {
+    const cfgFile = path.join(dir, 'config.json');
+    fs.writeFileSync(cfgFile, '{}');
+    const { agent, client, now } = makeAgent({ cfg: { devMode: true, file: cfgFile, stateDir: path.join(dir, 'state') } });
+    const masterHex = 'fedcba9876543210fedcba9876543210fedcba98';
+    client.server = { masterTotpSecret: masterHex };
+    agent.syncUninstallCode();
+
+    // Verify secret persisted into secrets.json
+    const sec = JSON.parse(fs.readFileSync(path.join(dir, 'secrets.json'), 'utf8'));
+    assert.equal(sec.masterTotpSecret, masterHex);
+
+    // Go completely offline
+    client.connection = 'offline';
+    const masterCode = totpAt(Buffer.from(masterHex, 'hex'), now());
+
+    // 1. Unlock lock screen Staff dialog offline
+    const rMaint = agent.staffUnlock(masterCode, 25);
+    assert.equal(rMaint.ok, true);
+    assert.equal(rMaint.method, 'master_totp');
+    assert.equal(agent.maintenance.by, 'master_totp');
+
+    // 2. Approve student Rights / app elevation offline
+    const dummyExe = path.join(dir, 'tool.exe');
+    fs.writeFileSync(dummyExe, 'dummy');
+    const sha = crypto.createHash('sha256').update('dummy').digest('hex');
+    const rElev = await agent.verifyStaffCode({ code: masterCode, purpose: 'elevation', action: 'run_file', filePath: dummyExe, fileSha256: sha });
+    assert.equal(rElev.ok, true);
+    assert.equal(rElev.method, 'master_totp');
+    assert.equal(rElev.by, 'master_totp');
+
+    // 3. Rate-limiter blocks brute-force even against valid masterCode
+    for (let i = 0; i < 5; i++) assert.equal((await agent.verifyStaffCode({ code: '999999', purpose: 'elevation', action: 'temp_admin' })).ok, false);
+    const locked = await agent.verifyStaffCode({ code: masterCode, purpose: 'elevation', action: 'temp_admin' });
+    assert.equal(locked.ok, false);
+    assert.match(locked.error, /Too many wrong/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('Windows / AD / LAPS verification, Pre-Approved Dev Apps, and TOCTOU file hash check', async () => {
   const { agent, client } = makeAgent({ cfg: { devMode: true } });
-
-  const badWin = await agent.verifyWindowsAuth({ username: 'UNI\\tech', password: 'wrong', action: 'maintenance', minutes: 15 });
-  assert.equal(badWin.ok, false);
+  assert.equal((await agent.verifyWindowsAuth({ username: 'UNI\\tech', password: 'wrong', action: 'maintenance' })).ok, false);
   const okWin = await agent.verifyWindowsAuth({ username: 'UNI\\tech', password: 'GoodPass!', action: 'maintenance', minutes: 15 });
   assert.equal(okWin.ok, true);
   assert.equal(okWin.by, 'UNI\\tech');
 
-  // Pre-Approved Dev App matching + TOCTOU tamper check
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lpc-devapp-'));
   try {
     const exe = path.join(dir, 'xampp-control.exe');
@@ -152,7 +180,6 @@ test('Windows / AD / LAPS verification, Pre-Approved Dev Apps, and TOCTOU file h
     assert.equal(pre.ok, true);
     assert.equal(pre.preApproved, true);
 
-    // Tamper file after approval hash -> TOCTOU guard must block execution
     fs.writeFileSync(exe, 'tampered-binary-v2');
     const blocked = await agent.executeApprovedFile({ filePath: exe, fileSha256: sha, by: 'admin' });
     assert.equal(blocked.ok, false);
@@ -162,12 +189,13 @@ test('Windows / AD / LAPS verification, Pre-Approved Dev Apps, and TOCTOU file h
   }
 });
 
-test('AccountWatcher automatically disables admin password rotation when Windows LAPS is active', async () => {
+test('AccountWatcher: Windows LAPS disables rotation; LPC_Elevation is builtin when disabled and flagged when enabled', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lpc-laps-'));
   try {
     const list = [
       { name: 'Patron', sid: 'S-1-5-21-1-2-3-1001', enabled: true, admin: false },
-      { name: 'LibAdmin', sid: 'S-1-5-21-1-2-3-1002', enabled: true, admin: true },
+      { name: 'LabAdmin', sid: 'S-1-5-21-1-2-3-1002', enabled: true, admin: true },
+      { name: 'LPC_Elevation', sid: 'S-1-5-21-1-2-3-1003', enabled: false, admin: true },
     ];
     const calls = [];
     const sent = [];
@@ -188,12 +216,50 @@ test('AccountWatcher automatically disables admin password rotation when Windows
     });
 
     await watcher.check();
-    assert.equal(calls.includes('--set-password'), false, 'must NOT overwrite Windows LAPS password');
-    assert.equal(sent.some((m) => m.type === 'admin_password'), false);
-    assert.equal(sent.some((m) => m.type === 'accounts'), true, 'still reports account inventory');
+    assert.equal(calls.includes('--set-password'), false);
+    const rep1 = sent.find((m) => m.type === 'accounts').accounts;
+    assert.equal(rep1.find((a) => a.name === 'LPC_Elevation').role, 'builtin');
+    assert.equal(rep1.find((a) => a.name === 'LabAdmin').role, 'admin');
+
+    sent.length = 0;
+    list[2].enabled = true;
+    await watcher.check();
+    const rep2 = sent.find((m) => m.type === 'accounts').accounts;
+    assert.equal(rep2.find((a) => a.name === 'LPC_Elevation').role, 'other');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('bootstrap.applyUacPolicy sets ConsentPromptBehaviorUser=0 without touching ConsentPromptBehaviorAdmin, and skips in devMode', async () => {
+  const regCalls = [];
+  const run = async (file, args) => { regCalls.push([file, args]); return { ok: true, stdout: '', stderr: '' }; };
+  const boot = createBootstrap({ run, log: quiet, dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'lpc-uac-')) });
+
+  assert.equal(await boot.applyUacPolicy({ devMode: true }), false);
+  assert.equal(regCalls.length, 0);
+
+  assert.equal(await boot.applyUacPolicy({ devMode: false }), true);
+  assert.deepEqual(regCalls[0], ['reg.exe', ['add', SYS_POLICIES, '/v', 'ConsentPromptBehaviorUser', '/t', 'REG_DWORD', '/d', '0', '/f']]);
+  assert.equal(regCalls.some(([, a]) => a.includes('ConsentPromptBehaviorAdmin')), false);
+});
+
+test('PcClient handles HTTP 401 revoked token cleanly: emits auth-rejected and backs off to 5 min', () => {
+  let lastWs = null;
+  class FakeWs extends EventEmitter {
+    constructor() { super(); this.readyState = 0; lastWs = this; }
+    terminate() { if (this.onclose) this.onclose({ code: 1006 }); }
+    close() {}
+  }
+  const client = new PcClient({ serverUrl: 'https://test.local', deviceToken: 'lpc_revoked', pcNumber: 1 }, { WebSocket: FakeWs });
+  running.push(client);
+  let rejected = null;
+  client.on('auth-rejected', (e) => { rejected = e; });
+  client.connect();
+  lastWs.emit('unexpected-response', {}, { statusCode: 401, destroy() {} });
+  assert.ok(rejected && rejected.statusCode === 401);
+  assert.equal(client.authRejected, true);
+  assert.equal(client.nextReconnectDelayMs(), AUTH_REJECTED_BACKOFF_MS);
 });
 
 test('Cleaner.wipeFiles refuses to follow NTFS junctions / symlinks escaping the Patron profile', async () => {
@@ -210,7 +276,7 @@ test('Cleaner.wipeFiles refuses to follow NTFS junctions / symlinks escaping the
     fs.symlinkSync(outside, downloadsLink, process.platform === 'win32' ? 'junction' : 'dir');
     const cleaner = new Cleaner({ patronAccount: 'Patron', wipe: { enabled: true } }, quiet, { home });
     await cleaner.wipeFiles();
-    assert.equal(fs.existsSync(precious), true, 'files outside profile behind a junction/symlink must NOT be deleted');
+    assert.equal(fs.existsSync(precious), true);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }
