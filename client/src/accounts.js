@@ -167,3 +167,5 @@ class AccountWatcher {
     }
   }
 }
+
+module.exports = { AccountWatcher, helperRunner, randomPassword, TYPES, RUNNER_ACCOUNT };

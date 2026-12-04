@@ -408,3 +408,5 @@ class PcClient extends EventEmitter {
 function extendInfo(s) {
   return { canExtend: !!s.canExtend, minutes: s.extendMinutes || 0, reason: s.extendReason || '' };
 }
+
+module.exports = { PcClient, AUTH_REJECTED_BACKOFF_MS };
