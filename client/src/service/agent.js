@@ -7,8 +7,8 @@
  *   - verifies the UI's real OS TCP peer PID on 127.0.0.1:47800 before trusting IPC messages,
  *   - logs the patron off if the lock UI can't be kept running while the PC should be locked,
  *   - at session end: tells the UI to lock, logs the patron off, removes session-only MSIs and wipes the profile as SYSTEM,
- *   - handles multi-method staff verification (Passkey QR, One-Time Code, Per-PC 30s TOTP, Windows/AD/LAPS, legacy staff password)
- *     and zero-UAC student app-install / dev-tool elevation requests via the ephemeral LPC_Elevation runner.
+ *   - handles multi-method staff verification (Passkey QR, One-Time Code, Per-PC 30s TOTP, Master Offline
+ *     Authenticator TOTP, Windows/AD/LAPS, legacy staff password) and zero-UAC student app elevation.
  */
 const fs = require('fs');
 const path = require('path');
@@ -36,6 +36,7 @@ class Agent extends EventEmitter {
     this.guestCodeFile = cfg.stateDir ? path.join(cfg.stateDir, 'guest-code.json') : null;
     this.adminCodeFile = cfg.stateDir ? path.join(cfg.stateDir, 'admin-code.json') : null;
     this.totpFile = cfg.stateDir ? path.join(cfg.stateDir, 'totp.json') : null;
+    this.masterTotpFile = cfg.stateDir ? path.join(cfg.stateDir, 'master-totp.json') : null;
     this.tempMsiFile = cfg.stateDir ? path.join(cfg.stateDir, 'temp-msi.json') : null;
     this.sessionMinutesFile = cfg.stateDir ? path.join(cfg.stateDir, 'session-minutes.json') : null;
     this.offlineLogFile = cfg.stateDir ? path.join(cfg.stateDir, 'offline-sessions.json') : null;
@@ -45,7 +46,8 @@ class Agent extends EventEmitter {
     this.uninstallHash = readText(this.uninstallFile);
     this.guestHash = readText(this.guestCodeFile);
     this.adminHash = readText(this.adminCodeFile);
-    this.totpSecret = readText(this.totpFile);
+    this.totpSecret = cfg.totpSecret || readText(this.totpFile);
+    this.masterTotpSecret = cfg.masterTotpSecret || readText(this.masterTotpFile);
     this.tempMsiCodes = (() => { try { return JSON.parse(fs.readFileSync(this.tempMsiFile, 'utf8')); } catch { return []; } })();
     this.sessionMinutes = (() => { try { return Math.max(5, parseInt(fs.readFileSync(this.sessionMinutesFile, 'utf8'), 10)) || 60; } catch { return 60; } })();
     this.guestSession = null;
@@ -58,6 +60,7 @@ class Agent extends EventEmitter {
   start() {
     const c = this.client;
     c.on('update', () => { this.syncUninstallCode(); this.syncOfflineSessions(); this.pushView(); });
+    c.on('auth-rejected', () => { this.log.warn('[agent] device token rejected by server (401/4003) – awaiting staff reset'); this.pushView(); });
     c.on('offline_sessions_ack', (refs) => this.onOfflineAck(refs));
     c.on('session-start', (s) => { this.sessionInfo = { id: s.id, startedAt: this.now() }; });
     c.on('session-end', (e) => this.endFlow(e.reason, e));
@@ -198,7 +201,7 @@ class Agent extends EventEmitter {
           pcNumber: this.cfg.pcNumber,
           serviceExe: process.env.LIBRARYPC_SERVICE_EXE || null,
           staffPassword: !!this.cfg.staffPasswordHash,
-          hasTotp: !!this.totpSecret,
+          hasTotp: !!(this.totpSecret || this.masterTotpSecret),
           windowsAuth: !!(this.serviceMode && !this.cfg.devMode && process.platform === 'win32'),
         });
         this.pushView();
@@ -509,7 +512,6 @@ class Agent extends EventEmitter {
       return { ok: true, simulated: true };
     }
     const ext = path.extname(fp).toLowerCase();
-    // Silent non-interactive MSI install as SYSTEM (zero GUI exposure, tracks temporary ProductCode).
     if (ext === '.msi' && !username) {
       const before = keepApp ? [] : await this.listInstalledMsiGuids();
       const res = await new Promise((resolve) => {
@@ -530,12 +532,9 @@ class Agent extends EventEmitter {
     if (s.id < 0) return { ok: false, error: 'No active desktop session.' };
     const exe = ext === '.msi' ? 'msiexec.exe' : fp;
     const args = ext === '.msi' ? ['/i', fp] : [];
-    // If staff verified with explicit Windows/AD/LAPS credentials, launch under those credentials.
     if (username && password && this.win && this.win.runElevated) {
       return this.win.runElevated(s.id, username, password, exe, args);
     }
-    // Otherwise (Dashboard / Passkey QR / One-Time Code / Offline TOTP approval):
-    // launch elevated on the student's desktop with ZERO UAC prompt via ephemeral LPC_Elevation runner.
     if (this.win && this.win.runApproved) {
       return this.win.runApproved(s.id, exe, args);
     }
@@ -568,6 +567,13 @@ class Agent extends EventEmitter {
     }
   }
 
+  /** Match 6-digit RFC 6238 TOTP against either this PC's unique secret ('pc_totp') or the Master secret ('master_totp'). */
+  matchTotp(entered) {
+    if (this.totpSecret && verifyTotp(this.totpSecret, entered, this.now())) return 'pc_totp';
+    if (this.masterTotpSecret && verifyTotp(this.masterTotpSecret, entered, this.now())) return 'master_totp';
+    return null;
+  }
+
   async verifyStaffCode({ code = '', purpose = 'staff', action = 'maintenance', minutes = 30, filePath = '', fileSha256 = '', keepApp = false } = {}) {
     const locked = this.limiter.lockedForMs();
     if (locked) return { ok: false, error: `Too many wrong attempts. Try again in ${Math.ceil(locked / MIN)} min.` };
@@ -582,12 +588,22 @@ class Agent extends EventEmitter {
 
     let by = null;
     let method = '';
-    if (/^\d{6}$/.test(entered) && this.client && typeof this.client.verifyOtp === 'function') {
+    if (/^\d{6}$/.test(entered) && this.client && this.client.connection === 'online' && typeof this.client.verifyOtp === 'function') {
       const r = await this.client.verifyOtp(entered, purpose);
       if (r && r.ok) { by = r.by || 'staff'; method = 'one-time code'; }
     }
-    if (!by && this.isTotp(entered)) { by = 'offline TOTP'; method = 'totp'; }
-    if (!by && this.cfg.staffPasswordHash && verifyPassword(entered, this.cfg.staffPasswordHash)) { by = 'staff password'; method = 'password'; }
+    if (!by) {
+      const totpKind = this.matchTotp(entered);
+      if (totpKind) {
+        by = totpKind;
+        method = totpKind;
+        this.log.info(`[verify] approved ${action} via ${totpKind}`);
+      }
+    }
+    if (!by && this.cfg.staffPasswordHash && verifyPassword(entered, this.cfg.staffPasswordHash)) {
+      by = 'staff password';
+      method = 'password';
+    }
     if (!by) {
       this.limiter.fail();
       return { ok: false, error: 'Invalid code or password.' };
@@ -614,7 +630,8 @@ class Agent extends EventEmitter {
     if (action === 'maintenance' || action === 'install_mode') {
       if (this.client.session) return { ok: false, error: 'A patron session is running. End it from the dashboard first.' };
       const m = Math.min(240, Math.max(5, parseInt(minutes, 10) || 30));
-      this.startMaintenance(this.now() + m * MIN, `${method} (${by})`, true, action === 'install_mode');
+      const label = by === method ? method : `${method} (${by})`;
+      this.startMaintenance(this.now() + m * MIN, label, true, action === 'install_mode');
       return { ok: true, by, method, until: this.maintenance.until };
     }
     if (action === 'run_file') {
@@ -768,12 +785,14 @@ class Agent extends EventEmitter {
     if (this.isUninstallCode(password)) { this.limiter.success(); this.uninstallSelf('uninstall code at the PC'); return { ok: true, uninstall: true }; }
     if (this.isAdminCode(password)) { this.limiter.success(); return this.doAdminSwitch('admin code at the PC'); }
     if (this.isGuestCode(password)) { this.limiter.success(); return { ok: true, guestForm: true }; }
-    if (this.isTotp(password)) {
+    const totpKind = this.matchTotp(password);
+    if (totpKind) {
       this.limiter.success();
       if (this.client.session) return { ok: false, error: 'A patron session is running. End it from the dashboard first.' };
       const m = Math.min(240, Math.max(5, parseInt(minutes, 10) || 30));
-      this.startMaintenance(this.now() + m * MIN, 'offline TOTP', true);
-      return { ok: true, until: this.maintenance.until };
+      this.log.info(`[maintenance] unlocked via ${totpKind}`);
+      this.startMaintenance(this.now() + m * MIN, totpKind, true);
+      return { ok: true, until: this.maintenance.until, method: totpKind };
     }
     if (!this.cfg.staffPasswordHash) { this.limiter.fail(); return { ok: false, error: 'No staff password is set on this PC (staffPasswordHash in config.json).' }; }
     if (!verifyPassword(password, this.cfg.staffPasswordHash)) {
@@ -792,7 +811,8 @@ class Agent extends EventEmitter {
     const locked = this.limiter.lockedForMs();
     if (locked) return { ok: false, error: `Too many wrong passwords. Try again in ${Math.ceil(locked / MIN)} min.` };
     if (this.isUninstallCode(password)) { this.limiter.success(); this.uninstallSelf('uninstall code at the PC'); return { ok: true, uninstall: true }; }
-    if (this.isTotp(password)) { this.limiter.success(); return this.doAdminSwitch('offline TOTP'); }
+    const totpKind = this.matchTotp(password);
+    if (totpKind) { this.limiter.success(); this.log.info(`[admin-switch] authorized via ${totpKind}`); return this.doAdminSwitch(totpKind); }
     if (!this.cfg.staffPasswordHash) { this.limiter.fail(); return { ok: false, error: 'No staff password is set on this PC (staffPasswordHash in config.json).' }; }
     if (!verifyPassword(password, this.cfg.staffPasswordHash)) { this.limiter.fail(); this.log.warn('[admin-switch] wrong staff password'); return { ok: false, error: 'Wrong password.' }; }
     this.limiter.success();
@@ -813,7 +833,7 @@ class Agent extends EventEmitter {
   async resetToSetup(password) {
     const locked = this.limiter.lockedForMs();
     if (locked) return { ok: false, error: `Too many wrong passwords. Try again in ${Math.ceil(locked / MIN)} min.` };
-    const ok = this.isAdminCode(password) || this.isTotp(password) || (this.cfg.staffPasswordHash && verifyPassword(String(password || ''), this.cfg.staffPasswordHash));
+    const ok = this.isAdminCode(password) || !!this.matchTotp(password) || (this.cfg.staffPasswordHash && verifyPassword(String(password || ''), this.cfg.staffPasswordHash));
     if (!ok) { this.limiter.fail(); return { ok: false, error: 'Wrong password.' }; }
     this.limiter.success();
     if (this.cfg.devMode || !this.serviceMode || !this.boot || !this.boot.resetEnrollment) { this.log.info('[setup] test mode: would forget the key and register again'); return { ok: true, simulated: true }; }
@@ -847,6 +867,19 @@ class Agent extends EventEmitter {
       .catch((e) => { this._updating = false; this._updateFailAt = this.now(); this._updateFailVer = u.version; this.log.warn('[update] failed', e.message); });
   }
 
+  /** Persist a secret key into ACL-locked secrets.json (SYSTEM + Admins only) when cfg.file is present. */
+  _saveSecretField(key, val) {
+    if (!this.cfg || !this.cfg.file) return;
+    try {
+      const sf = path.join(path.dirname(this.cfg.file), 'secrets.json');
+      let sec = {};
+      try { sec = JSON.parse(fs.readFileSync(sf, 'utf8').replace(/^\uFEFF/, '')); } catch { /* new */ }
+      if (sec[key] === val) return;
+      if (val) sec[key] = val; else delete sec[key];
+      fs.writeFileSync(sf, JSON.stringify(sec, null, 2));
+    } catch { /* fallback to stateDir */ }
+  }
+
   syncUninstallCode() {
     const srv = this.client.server || {};
     this._syncCode('uninstall', srv.uninstallCode, this.uninstallFile, (h) => { this.uninstallHash = h; });
@@ -854,12 +887,13 @@ class Agent extends EventEmitter {
     this._syncCode('admin', srv.adminCode, this.adminCodeFile, (h) => { this.adminHash = h; });
     if (srv.totpSecret && /^[a-f0-9]{32,128}$/i.test(String(srv.totpSecret)) && srv.totpSecret !== this.totpSecret) {
       this.totpSecret = String(srv.totpSecret);
-      try {
-        if (this.totpFile) {
-          fs.mkdirSync(path.dirname(this.totpFile), { recursive: true });
-          fs.writeFileSync(this.totpFile, this.totpSecret);
-        }
-      } catch { /* keep in memory */ }
+      this._saveSecretField('totpSecret', this.totpSecret);
+      try { if (this.totpFile) { fs.mkdirSync(path.dirname(this.totpFile), { recursive: true }); fs.writeFileSync(this.totpFile, this.totpSecret); } } catch { /* keep in memory */ }
+    }
+    if (srv.masterTotpSecret && /^[a-f0-9]{32,128}$/i.test(String(srv.masterTotpSecret)) && srv.masterTotpSecret !== this.masterTotpSecret) {
+      this.masterTotpSecret = String(srv.masterTotpSecret);
+      this._saveSecretField('masterTotpSecret', this.masterTotpSecret);
+      try { if (this.masterTotpFile) { fs.mkdirSync(path.dirname(this.masterTotpFile), { recursive: true }); fs.writeFileSync(this.masterTotpFile, this.masterTotpSecret); } } catch { /* keep in memory */ }
     }
     const mins = Number(srv.sessionMinutes);
     if (Number.isFinite(mins) && mins > 0 && mins !== this.sessionMinutes) {
@@ -878,7 +912,7 @@ class Agent extends EventEmitter {
     try { if (file) { if (hash) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, hash); } else fs.rmSync(file, { force: true }); } } catch { /* keep in memory */ }
   }
 
-  isTotp(entered) { return !!(this.totpSecret && verifyTotp(this.totpSecret, entered, this.now())); }
+  isTotp(entered) { return !!this.matchTotp(entered); }
   isUninstallCode(entered) { return !!(this.uninstallHash && verifyPassword(String(entered || ''), this.uninstallHash)); }
   isGuestCode(entered) { return !!(this.guestHash && verifyPassword(String(entered || ''), this.guestHash)); }
   isAdminCode(entered) { return !!(this.adminHash && verifyPassword(String(entered || ''), this.adminHash)); }
@@ -950,6 +984,7 @@ class Agent extends EventEmitter {
     if (this.cfg.devMode || process.platform !== 'win32') { this.log.info('[uninstall] devMode/non-Windows: not actually uninstalling'); this.emit('uninstall', by); return; }
     (async () => {
       try { if (this.boot && this.boot.setAutoLogon) await this.boot.setAutoLogon(false); } catch { /* best effort */ }
+      try { if (this.boot && this.boot.resetEnrollment) await this.boot.resetEnrollment(); } catch { /* best effort */ }
       const ps = `$ErrorActionPreference = 'SilentlyContinue'
         $k = Get-ChildItem 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall','HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall' |
           ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.DisplayName -eq 'Library PC' } | Select-Object -First 1

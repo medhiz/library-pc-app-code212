@@ -2,10 +2,11 @@
 /**
  * Multi-method staff verification & student elevation/install approval engine:
  *   1. Per-PC Offline TOTP (RFC 6238, 30 s rotating 6-digit code, encrypted in pcs.totp_enc)
- *   2. Online One-Time Staff Codes (single-use, 3 min expiry, tied to staff email)
- *   3. WebAuthn Passkeys per staff member (staff_passkeys)
- *   4. Live Elevation / Staff Verification Requests (dashboard + phone QR /verify/:id)
- *   5. Pre-Approved Dev Apps whitelist (e.g., XAMPP, VMware)
+ *   2. Master Offline Staff Authenticator TOTP (single shared 30 s TOTP for all PCs, encrypted in settings.master_totp_enc)
+ *   3. Online One-Time Staff Codes (single-use, 3 min expiry, tied to staff email)
+ *   4. WebAuthn Passkeys per staff member (staff_passkeys)
+ *   5. Live Elevation / Staff Verification Requests (dashboard + phone QR /verify/:id)
+ *   6. Pre-Approved Dev Apps whitelist (e.g., XAMPP, VMware)
  */
 const crypto = require('crypto');
 
@@ -54,6 +55,10 @@ function verifyTotp(secretBuf, code, timeMs = Date.now(), windowSteps = 1) {
   return false;
 }
 
+function buildOtpauthUri({ base32, issuer = 'code212', label = 'MasterStaff' }) {
+  return `otpauth://totp/${encodeURIComponent(issuer)}:${encodeURIComponent(label)}?secret=${base32}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
+}
+
 module.exports = function installVerify(Library, AppError) {
   Object.assign(Library.prototype, {
     // ------------------------------------------------------------ Per-PC Offline TOTP
@@ -77,6 +82,66 @@ module.exports = function installVerify(Library, AppError) {
       const validForSeconds = 30 - (Math.floor(t / 1000) % 30);
       await this.audit(actor, 'totp.view', pc.name);
       return { pcId: pc.id, pcName: pc.name, code, validForSeconds, base32: toBase32(buf) };
+    },
+
+    // ------------------------------------------------------------ Master Offline Staff Authenticator (All PCs)
+    masterTotpHex() {
+      if (!this.raw.master_totp_enc) return null;
+      try {
+        const hex = this.decryptPw(this.raw.master_totp_enc);
+        return /^[a-f0-9]{40}$/i.test(hex) ? hex : null;
+      } catch {
+        return null;
+      }
+    },
+
+    getMasterTotp(actor) {
+      return this.locked(async () => {
+        let hex = this.masterTotpHex();
+        let created = false;
+        if (!hex) {
+          hex = crypto.randomBytes(20).toString('hex');
+          const enc = this.encryptPw(hex);
+          await this.db.run(
+            'INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value',
+            ['master_totp_enc', enc]
+          );
+          this.raw.master_totp_enc = enc;
+          created = true;
+        }
+        const buf = Buffer.from(hex, 'hex');
+        const base32 = toBase32(buf);
+        const issuer = 'code212';
+        const label = 'MasterStaff';
+        const otpauthUri = buildOtpauthUri({ base32, issuer, label });
+        await this.audit(actor, 'totp.master_view', created ? 'initialized and viewed' : 'viewed');
+        if (created) {
+          for (const pc of await this.listPcs()) this.fire('pc', pc.id);
+          this.fire('changed');
+        }
+        return { configured: true, base32, otpauthUri, issuer, label };
+      });
+    },
+
+    rotateMasterTotp(actor) {
+      return this.locked(async () => {
+        const hex = crypto.randomBytes(20).toString('hex');
+        const enc = this.encryptPw(hex);
+        await this.db.run(
+          'INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value',
+          ['master_totp_enc', enc]
+        );
+        this.raw.master_totp_enc = enc;
+        const buf = Buffer.from(hex, 'hex');
+        const base32 = toBase32(buf);
+        const issuer = 'code212';
+        const label = 'MasterStaff';
+        const otpauthUri = buildOtpauthUri({ base32, issuer, label });
+        await this.audit(actor, 'totp.master_rotate', 'rotated master offline authenticator secret');
+        for (const pc of await this.listPcs()) this.fire('pc', pc.id);
+        this.fire('changed');
+        return { configured: true, base32, otpauthUri, issuer, label };
+      });
     },
 
     // ------------------------------------------------------------ One-Time Staff Codes (Online)
@@ -361,3 +426,4 @@ module.exports = function installVerify(Library, AppError) {
 module.exports.totpAt = totpAt;
 module.exports.verifyTotp = verifyTotp;
 module.exports.toBase32 = toBase32;
+module.exports.buildOtpauthUri = buildOtpauthUri;

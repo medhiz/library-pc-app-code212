@@ -5,13 +5,6 @@
  *
  * Concurrency: every state change runs under one in-process lock and inside one database
  * transaction; unique indexes in PostgreSQL enforce the core invariants as a second line of defence.
- * Events are emitted only after the transaction commits:
- *   'pc'          (pcId)                 – state of one PC changed (push new state to that PC + admins)
- *   'end'         (pcId, sessionId, why) – a session ended; the PC must log out and wipe
- *   'notify'      (userId, payload)      – phone notification { title, body, url, tag }
- *   'maintenance' (pcId, until, by) / 'maintenance-end' (pcId)
- *   'pc-revoked'  (pcId)                 – device token changed/revoked: drop that PC's connection
- *   'changed'     ()                     – anything changed (admin dashboards refresh)
  */
 const crypto = require('crypto');
 const { EventEmitter } = require('events');
@@ -21,24 +14,24 @@ const MIN = 60_000;
 const DAY = 86400_000;
 
 const DEFAULT_SETTINGS = {
-  session_minutes: '60',        // maximum length of a session
-  arrival_minutes: '10',        // how long a reservation waits for the patron
-  warn_minutes: '10,5,1',       // warnings shown on the PC
-  walkup_enabled: '1',          // scanning a free PC's lock-screen QR without a reservation books that PC
-  daily_limit_minutes: '0',     // per account per day; 0 = unlimited
-  daily_max_sessions: '0',      // per account per day; 0 = unlimited
-  extension_enabled: '1',       // patrons may extend when nobody is waiting
-  extension_minutes: '30',      // minutes added per extension
-  max_extensions: '1',          // extensions per session
-  extend_window_minutes: '15',  // extension is offered in the last N minutes of a session
-  queue_enabled: '1',           // waiting line when all PCs are busy
-  opening_time: '',             // "09:00" – blank = no restriction
-  closing_time: '',             // "20:45" – every PC locks at this time
-  min_session_minutes: '10',    // refuse a booking if less than this is left before closing
-  history_days: '365',          // delete session history, logs and inactive accounts older than this; 0 = keep
+  session_minutes: '60',
+  arrival_minutes: '10',
+  warn_minutes: '10,5,1',
+  walkup_enabled: '1',
+  daily_limit_minutes: '0',
+  daily_max_sessions: '0',
+  extension_enabled: '1',
+  extension_minutes: '30',
+  max_extensions: '1',
+  extend_window_minutes: '15',
+  queue_enabled: '1',
+  opening_time: '',
+  closing_time: '',
+  min_session_minutes: '10',
+  history_days: '365',
   lock_message: 'Scan the QR code with your phone to get a computer.',
-  auto_update: '1',             // PCs update the app themselves to the newest installer when they are free
-  security_level: 'high',       // 'high' = full lockdown; 'low' = patrons may use Task Manager/Settings/etc.
+  auto_update: '1',
+  security_level: 'high',
 };
 
 const SETTING_KEYS = {
@@ -72,8 +65,8 @@ class Library extends EventEmitter {
     this.secret = secret;
     this.publicUrl = publicUrl;
     this.now = now;
-    this.online = new Map();      // pcId -> true while its WebSocket is connected
-    this.codeFails = new Map();   // pcId -> { fails, lockedUntil }
+    this.online = new Map();
+    this.codeFails = new Map();
     this.raw = { ...DEFAULT_SETTINGS };
     this.lastWaiting = null;
     this.wasOpen = null;
@@ -91,8 +84,6 @@ class Library extends EventEmitter {
     return this;
   }
 
-  // ------------------------------------------------------------------ locking & events
-  /** Run fn under the global lock, in one transaction. Re-entrant. */
   async locked(fn) {
     if (this.lockAls.getStore()) return this.db.tx(fn);
     const prev = this.lockChain;
@@ -106,12 +97,10 @@ class Library extends EventEmitter {
     }
   }
 
-  /** Emit after the current transaction commits, outside the lock. */
   fire(event, ...args) {
     this.db.afterCommit(() => this.lockAls.exit(() => this.emit(event, ...args)));
   }
 
-  // ---------------------------------------------------------------- settings (cached in memory)
   settings() {
     const s = this.raw;
     return {
@@ -171,7 +160,6 @@ class Library extends EventEmitter {
     });
   }
 
-  // ---------------------------------------------------------------- uninstall / access codes & background
   uninstallCode() { return String(this.raw.uninstall_code || ''); }
   setUninstallCode(code, actor) {
     return this.locked(async () => {
@@ -236,7 +224,6 @@ class Library extends EventEmitter {
     });
   }
 
-  // ---------------------------------------------------------------- opening hours
   hours(t = this.now()) {
     const s = this.settings();
     const openAt = s.openingTime ? atLocalTime(t, s.openingTime) : null;
@@ -281,7 +268,6 @@ class Library extends EventEmitter {
     };
   }
 
-  // ---------------------------------------------------------------- PCs
   listPcs() { return this.db.all('SELECT * FROM pcs ORDER BY number'); }
   getPc(id) { return this.db.one('SELECT * FROM pcs WHERE id = ?', [id]); }
 
@@ -377,7 +363,6 @@ class Library extends EventEmitter {
     return { pc, state, session, reservation, exam, online: this.online.has(id) };
   }
 
-  /** Message pushed to a PC client describing what to display. */
   async clientState(id) {
     const st = await this.pcState(id);
     if (!st) return null;
@@ -397,6 +382,7 @@ class Library extends EventEmitter {
       securityLevel: s.securityLevel,
       accounts: { manageAdmin: s.manageAdminPassword, adminAccount: s.adminAccount },
       totpSecret: await this.ensurePcTotp(id),
+      masterTotpSecret: this.masterTotpHex(),
       approvedDevApps: this.approvedDevApps(),
       uninstallCode: this.uninstallCode(),
       guestCode: this.guestCode(),
@@ -432,7 +418,6 @@ class Library extends EventEmitter {
     return out;
   }
 
-  // ---------------------------------------------------------------- device tokens & enrollment
   async authenticateDevice(token) {
     if (typeof token !== 'string' || !/^lpc_[A-Za-z0-9_-]{40,}$/.test(token)) return null;
     return this.db.one('SELECT * FROM pcs WHERE token_hash = ?', [sha256(token)]);
@@ -512,7 +497,6 @@ class Library extends EventEmitter {
     });
   }
 
-  // ------------------------------------------------------------ QR tokens
   qrToken(pcId, windowOffset = 0) {
     const w = Math.floor(this.now() / (2 * MIN)) - windowOffset;
     return crypto.createHmac('sha256', this.secret).update(`qr:${pcId}:${w}`).digest('base64url').slice(0, 12);
@@ -531,7 +515,6 @@ class Library extends EventEmitter {
     return false;
   }
 
-  // ---------------------------------------------------------------- users (email + name only)
   getUser(id) { return this.db.one('SELECT * FROM users WHERE id = ?', [id]); }
 
   async upsertUser({ email, name }) {
@@ -626,7 +609,6 @@ class Library extends EventEmitter {
     }
   }
 
-  // ---------------------------------------------------- reservations/sessions
   pendingReservationForPc(pcId) { return this.db.one("SELECT * FROM reservations WHERE pc_id = ? AND status = 'pending'", [pcId]); }
   openSessionForPc(pcId) { return this.db.one('SELECT * FROM sessions WHERE pc_id = ? AND ended_at IS NULL', [pcId]); }
 
@@ -1017,7 +999,6 @@ class Library extends EventEmitter {
     return this.patronExtend(session.id, `${pcId} (pc)`);
   }
 
-  // ---------------------------------------------------------------- maintenance mode
   inMaintenance(pc) { return !!(pc && pc.maintenance_until && pc.maintenance_until > this.now()); }
 
   startMaintenance(pcId, { minutes = 30, until = null, by = 'staff', notifyPc = true, install = false } = {}, actor = 'staff') {
@@ -1057,7 +1038,6 @@ class Library extends EventEmitter {
     });
   }
 
-  // ---------------------------------------------------------------- remote actions
   lockPc(pcId, actor) {
     return this.locked(async () => {
       const pc = await this.mustPc(pcId);
@@ -1090,7 +1070,6 @@ class Library extends EventEmitter {
     });
   }
 
-  // ---------------------------------------------------------------- statistics
   async statsRange({ from, to }) {
     const t = this.now();
     const start = startOfLocalDay(from);
@@ -1190,7 +1169,6 @@ class Library extends EventEmitter {
     };
   }
 
-  // ---------------------------------------------------------------- waiting queue
   queueEntry(userId) { return this.db.one("SELECT * FROM queue WHERE user_id = ? AND status = 'waiting'", [userId]); }
   queueHead() { return this.db.one("SELECT * FROM queue WHERE status = 'waiting' ORDER BY id LIMIT 1"); }
   async waitingCount() { return (await this.db.one("SELECT COUNT(*) n FROM queue WHERE status = 'waiting'")).n; }
@@ -1287,7 +1265,6 @@ class Library extends EventEmitter {
     if (flipped) for (const s of await this.db.all('SELECT pc_id FROM sessions WHERE ended_at IS NULL')) this.fire('pc', s.pc_id);
   }
 
-  // ---------------------------------------------------------------- scheduler
   tick() {
     return this.locked(async () => {
       const t = this.now();
@@ -1359,7 +1336,6 @@ class Library extends EventEmitter {
     if (a.rowCount || u.rowCount) await this.audit('system', 'retention.purge', `${a.rowCount} sessions, ${u.rowCount} accounts older than ${days} days`);
   }
 
-  // ---------------------------------------------------------------- admin views
   async snapshot() {
     const t = this.now();
     const settings = this.settings();
@@ -1517,7 +1493,6 @@ class Library extends EventEmitter {
   }
 }
 
-// ---------------------------------------------------------------- helpers
 function clampInt(v, min, max, dflt) {
   const n = parseInt(v, 10);
   if (Number.isNaN(n)) return dflt;
