@@ -6,18 +6,10 @@
     C:\Program Files\Library PC\               lock UI (Electron) + agent source
     C:\Program Files\Library PC\service\       LibraryPCService.exe, registered as the "LibraryPC" service:
                                                LocalSystem, automatic start at boot, restart after 1 s on failure
-  Optional deployment properties (all written to HKLM\SOFTWARE\LibraryPC; Group Policy values in
-  HKLM\SOFTWARE\Policies\LibraryPC take precedence - see installer\admx):
-    SERVERURL          https://pc.mylibrary.org
-    ENROLLMENTCODE     from the dashboard (PCs > Enroll PCs); deleted by the service after enrolling
-    PCNUMBER           optional; default = number at the end of the computer name (LIB-PC-047 -> 47)
-    PATRONACCOUNT      default Patron
-    STAFFPASSWORDHASH  pbkdf2-sha256$... (node client/tools/hash-password.js "<password>")
-    MANAGEPATRON       1 (default) = the service creates the standard Patron account + automatic sign-in
-    APPLYPOLICIES      1 (default) = the service applies the patron restrictions at each sign-in
-    CAFILE             optional PEM of a private CA
-
-  Silent install:  msiexec /i LibraryPC-1.0.0.msi /qn SERVERURL=https://pc.mylibrary.org ENROLLMENTCODE=ABCD-EFGH-JKLM
+  Clean Uninstall:
+    On a true uninstall (REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE), deletes %ProgramData%\LibraryPC\secrets.json
+    and removes the Explorer right-click menu so a future reinstall enrolls cleanly. During a MajorUpgrade,
+    secrets.json is preserved so all enrolled PCs keep their device tokens.
 -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi" xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
   <Product Id="*" Name="Library PC" Language="1033" Version="$(var.Version)" Manufacturer="$(var.Manufacturer)"
@@ -31,8 +23,6 @@
     <Condition Message="Library PC requires 64-bit Windows 10 or later.">VersionNT64 AND VersionNT &gt;= 603</Condition>
     <Condition Message="Library PC must be installed by an administrator.">Privileged</Condition>
 
-    <!-- Deployment properties (Secure = may be passed on the command line / by Group Policy transforms). -->
-    <!-- Default server address. A one-click installer is built with this set to the library server (build-msi.ps1 -ServerUrl). -->
     <Property Id="SERVERURL" Secure="yes" Value="$(var.ServerUrl)" />
     <Property Id="ENROLLMENTCODE" Secure="yes" Hidden="yes" />
     <Property Id="PCNUMBER" Secure="yes" />
@@ -42,11 +32,6 @@
     <Property Id="APPLYPOLICIES" Secure="yes" />
     <Property Id="CAFILE" Secure="yes" />
     <Property Id="ARPNOREPAIR" Value="1" />
-    <!-- The Uninstall button stays enabled at install time, so a PC installed by mistake can be removed the
-         normal way until staff link it to the dashboard. Once the PC is enrolled, the service sets NoRemove /
-         NoModify itself (bootstrap.setUninstallLock), after which Library PC is removed only from the dashboard,
-         with the uninstall code at the PC, or by an administrator running msiexec /x (both still work; it is a
-         UI-only lock). -->
     <Property Id="ARPCOMMENTS" Value="Once linked to the Library dashboard, remove only from the dashboard or with the uninstall code. Administrators can run: msiexec /x this product." />
 
     <Directory Id="TARGETDIR" Name="SourceDir">
@@ -57,14 +42,12 @@
       </Directory>
     </Directory>
 
-    <!-- The Windows service (its executable must live in the same component as ServiceInstall). -->
     <DirectoryRef Id="SERVICEDIR">
       <Component Id="ServiceExe" Guid="6B2EDF35-F37B-4814-9DA6-7403D0BFB47E" Win64="yes">
         <File Id="LibraryPCServiceExe" Name="LibraryPCService.exe" Source="$(var.StageDir)\service\LibraryPCService.exe" KeyPath="yes" />
         <ServiceInstall Id="LibraryPCService" Name="LibraryPC" DisplayName="Library PC"
                         Description="Library PC session manager: lock screen, session timer, log-off and wipe."
                         Type="ownProcess" Start="auto" Account="LocalSystem" ErrorControl="normal" Vital="yes">
-          <!-- Windows service recovery: restart 1 s after every failure; failure count resets daily. -->
           <util:ServiceConfig FirstFailureActionType="restart" SecondFailureActionType="restart" ThirdFailureActionType="restart"
                               RestartServiceDelayInSeconds="1" ResetPeriodInDays="1" />
         </ServiceInstall>
@@ -72,7 +55,6 @@
       </Component>
     </DirectoryRef>
 
-    <!-- Deployment settings. Permanent, so a major upgrade (uninstall old + install new) keeps them. -->
     <DirectoryRef Id="TARGETDIR">
       <Component Id="RegServerUrl" Guid="0D115DFE-995B-4443-8197-C1128A08FAC0" Win64="yes" Permanent="yes">
         <Condition>SERVERURL</Condition>
@@ -107,6 +89,14 @@
         <RegistryValue Root="HKLM" Key="SOFTWARE\LibraryPC" Name="CaFile" Type="string" Value="[CAFILE]" KeyPath="yes" />
       </Component>
     </DirectoryRef>
+
+    <!-- Remove secrets.json and Explorer right-click keys ONLY on true uninstall (never during MajorUpgrade). -->
+    <CustomAction Id="CleanSecretsOnUninstall" Directory="TARGETDIR" Execute="deferred" Impersonate="no" Return="ignore"
+                  ExeCommand="cmd.exe /c del /f /q &quot;[CommonAppDataFolder]LibraryPC\secrets.json&quot; &amp; reg delete HKLM\SOFTWARE\Classes\exefile\shell\LibraryPCApprove /f &amp; reg delete HKLM\SOFTWARE\Classes\Msi.Package\shell\LibraryPCApprove /f" />
+
+    <InstallExecuteSequence>
+      <Custom Action="CleanSecretsOnUninstall" After="RemoveFiles">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+    </InstallExecuteSequence>
 
     <Feature Id="Main" Title="Library PC" Level="1" Absent="disallow">
       <ComponentGroupRef Id="AppFiles" />
