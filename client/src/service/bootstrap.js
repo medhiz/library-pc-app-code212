@@ -4,6 +4,11 @@
  * 200 PCs" enough. Deployment settings come from the registry:
  *   HKLM\SOFTWARE\Policies\LibraryPC   – Group Policy (ADMX template in client/installer/admx); wins
  *   HKLM\SOFTWARE\LibraryPC            – MSI properties (msiexec … SERVERURL=… ENROLLMENTCODE=…)
+ *
+ * UAC Policy:
+ *   Outside devMode, sets ConsentPromptBehaviorUser = 0 (auto-deny UAC for standard users like Patron)
+ *   while leaving ConsentPromptBehaviorAdmin untouched (so LabAdmin keeps normal UAC when signed in).
+ *   Staff-approved launches via LibraryPCService.exe --run-approved (LPC_Elevation) bypass UAC cleanly.
  */
 const fs = require('fs');
 const os = require('os');
@@ -13,6 +18,7 @@ const { execFile } = require('child_process');
 const POLICY_KEY = 'HKLM\\SOFTWARE\\Policies\\LibraryPC';
 const MSI_KEY = 'HKLM\\SOFTWARE\\LibraryPC';
 const WINLOGON = 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon';
+const SYS_POLICIES = 'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System';
 
 const PATRON_POLICIES = [
   ['Microsoft\\Windows\\CurrentVersion\\Policies\\System', 'DisableTaskMgr', 1],
@@ -90,6 +96,18 @@ function createBootstrap({ run = defaultRun, post = postJson, log = console, dat
     const f = path.join(dataDir, 'secrets.json');
     writeJson(f, secrets);
     await run('icacls.exe', [f, '/inheritance:r', '/grant:r', '*S-1-5-18:F', '*S-1-5-32-544:F']);
+  }
+
+  /**
+   * Auto-deny native Windows UAC prompts for standard users (Patron) so students never see the LabAdmin
+   * password dialog. ConsentPromptBehaviorAdmin is intentionally left untouched so LabAdmin keeps normal UAC.
+   */
+  async function applyUacPolicy({ devMode = false } = {}) {
+    if (devMode) return false;
+    if (process.platform !== 'win32' && run === defaultRun) return false;
+    const r = await run('reg.exe', ['add', SYS_POLICIES, '/v', 'ConsentPromptBehaviorUser', '/t', 'REG_DWORD', '/d', '0', '/f']);
+    if (!r.ok) log.warn(`[uac] could not set ConsentPromptBehaviorUser=0: ${r.stderr.trim()}`);
+    return r.ok;
   }
 
   async function apply() {
@@ -184,6 +202,7 @@ function createBootstrap({ run = defaultRun, post = postJson, log = console, dat
     const setup = !enrolled && secrets.requestToken && secrets.setup ? secrets.setup : null;
     const manage = s.ManagePatronAccount === undefined ? true : Number(s.ManagePatronAccount) !== 0;
     if (manage) await ensurePatronSignIn(cfg.patronAccount || 'Patron', configured || !!setup);
+    if (configured || !!setup) await applyUacPolicy({ devMode: !!cfg.devMode });
     return { configured, enrolled, settings: s, setup, rejected: !enrolled && !secrets.requestToken && !!secrets.requestRejectedAt, online: !offline };
   }
 
@@ -227,7 +246,7 @@ function createBootstrap({ run = defaultRun, post = postJson, log = console, dat
       await run('reg.exe', ['add', WINLOGON, '/v', name, '/t', 'REG_SZ', '/d', value, '/f']);
     }
     await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Set-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon' -Name DefaultPassword -Value '' -Type String`]);
-    await run('reg.exe', ['add', 'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System', '/v', 'HideFastUserSwitching', '/t', 'REG_DWORD', '/d', '1', '/f']);
+    await run('reg.exe', ['add', SYS_POLICIES, '/v', 'HideFastUserSwitching', '/t', 'REG_DWORD', '/d', '1', '/f']);
     try { fs.mkdirSync(path.dirname(blankMarker), { recursive: true }); fs.writeFileSync(blankMarker, '1'); } catch { /* next time */ }
     log.info(`[bootstrap] guest account "${account}" ready: no password`);
   }
@@ -253,7 +272,13 @@ function createBootstrap({ run = defaultRun, post = postJson, log = console, dat
     return true;
   }
 
-  /** Register Windows Explorer right-click menu on .exe and .msi files to open our Verification Window directly. */
+  /**
+   * Register Windows Explorer right-click menu on .exe and .msi files to open our Verification Window.
+   * Note on Windows 11: Windows 11's primary XAML context menu requires a code-signed MSIX/Sparse Package
+   * implementing IExplorerCommand. Without a code-signing certificate, this classic HKLM\SOFTWARE\Classes
+   * entry appears under "Show more options" (or Shift+Right-Click), alongside the 1-click "Rights" button
+   * on the floating session timer.
+   */
   async function registerContextMenu(uiExe) {
     if ((process.platform !== 'win32' && run === defaultRun) || !uiExe) return false;
     const exe = path.resolve(uiExe);
@@ -303,7 +328,7 @@ function createBootstrap({ run = defaultRun, post = postJson, log = console, dat
     return true;
   }
 
-  return { apply, deploySettings, applyPatronPolicies, registerContextMenu, ensurePatronSignIn, clearPatronPassword, setAutoLogon, setForceAutoLogon, setUninstallLock, resetEnrollment };
+  return { apply, applyUacPolicy, deploySettings, applyPatronPolicies, registerContextMenu, ensurePatronSignIn, clearPatronPassword, setAutoLogon, setForceAutoLogon, setUninstallLock, resetEnrollment };
 }
 
 const BASE_POLICIES = [
@@ -320,10 +345,4 @@ const patronPolicies = ({ taskManager = false, securityLevel = 'high' } = {}) =>
 };
 const disallowRun = ({ taskManager = false, securityLevel = 'high' } = {}) => (securityLevel === 'low' ? [] : DISALLOW_RUN.filter((x) => !(taskManager && x === 'taskmgr.exe')));
 
-module.exports = { createBootstrap, parseReg, postJson, PATRON_POLICIES, DISALLOW_RUN, patronPolicies, disallowRun, POLICY_KEY, MSI_KEY };
-
-
-
-
-
-
+module.exports = { createBootstrap, parseReg, postJson, PATRON_POLICIES, DISALLOW_RUN, patronPolicies, disallowRun, POLICY_KEY, MSI_KEY, SYS_POLICIES };

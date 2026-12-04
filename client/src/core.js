@@ -3,19 +3,11 @@
  * Connection + session state machine for one library PC. No Electron here, so it
  * can be unit-tested and reused by the simulator.
  *
- * Fail-safe rules:
- *  - The PC keeps counting down and ends the session locally even if the server is unreachable.
- *  - A session is persisted to disk so a crash/restart of the app doesn't unlock or lose it.
- *  - Time is tracked on a monotonic clock, so changing the Windows clock doesn't add time.
- *
- * Events:
- *   'update'  (view)                  – anything on screen should change
- *   'warning' (minutesLeft)           – 10/5/1-minute warnings (from server settings)
- *   'message' (text)                  – staff message
- *   'session-start' (session)
- *   'session-end'   ({ reason, sessionId })
- *   'remote'  (msg)                   – live screen view / remote control from the dashboard
- *   'command' (cmd)                   – server commands (restart, shutdown, wake, elevation_decision, …)
+ * Revoked / deleted token handling:
+ *  - When the server rejects the WebSocket handshake with HTTP 401 or closes with 4003,
+ *    sets `authRejected = true`, emits `'auth-rejected'`, shows clear revoked status
+ *    (which exposes "Ask staff to set up again" on the lock screen), and backs off to
+ *    5 minutes instead of spamming the server every few seconds.
  */
 const fs = require('fs');
 const path = require('path');
@@ -23,6 +15,7 @@ const crypto = require('crypto');
 const { EventEmitter } = require('events');
 
 const mono = () => performance.now();
+const AUTH_REJECTED_BACKOFF_MS = 5 * 60_000;
 
 class PcClient extends EventEmitter {
   constructor(cfg, { WebSocket, stateFile = null, version = 'dev', helloExtra = () => ({}), heartbeatMs = 30_000 } = {}) {
@@ -34,12 +27,13 @@ class PcClient extends EventEmitter {
     this.stateFile = stateFile;
     this.version = version;
     this.ws = null;
-    this.connection = 'connecting'; // connecting | online | offline
-    this.server = null;             // last 'state' message from the server
-    this.session = null;            // { id, displayName, endsAtMono }
+    this.connection = 'connecting';
+    this.server = null;
+    this.session = null;
     this.warnMinutes = [10, 5, 1];
     this.lastRemaining = null;
     this.backoff = 1000;
+    this.authRejected = false;
     this.pendingCode = null;
     this.pendingOtp = new Map();
     this.pendingElev = new Map();
@@ -73,14 +67,20 @@ class PcClient extends EventEmitter {
     this.ws = ws;
     if (typeof ws.on === 'function') {
       ws.on('unexpected-response', (_req, res) => {
-        if (res.statusCode === 401) this.fatal = 'This PC is not enrolled or its device token was revoked. Please tell staff.';
-        else if (res.statusCode === 403) this.fatal = 'The server requires a secure (WSS) connection.';
+        if (res.statusCode === 401) {
+          this.authRejected = true;
+          this.fatal = 'This PC is not enrolled or its device token was revoked. Click "Ask staff to set up again" below.';
+          this.emit('auth-rejected', { statusCode: 401, fatal: this.fatal });
+        } else if (res.statusCode === 403) {
+          this.fatal = 'The server requires a secure (WSS) connection.';
+        }
         try { res.destroy(); } catch { /* ignore */ }
         ws.terminate();
       });
     }
     ws.onopen = () => {
       this.backoff = 1000;
+      this.authRejected = false;
       let net = null;
       try { net = require('./netinfo').netInfoFor(ws._socket && ws._socket.localAddress); } catch { /* not available */ }
       this.send({
@@ -99,7 +99,11 @@ class PcClient extends EventEmitter {
       if (this.ws !== ws) return;
       this.ws = null;
       this.connection = 'offline';
-      if (ev && ev.code === 4003) this.fatal = 'This PC\'s device token was changed or revoked. Please tell staff.';
+      if (ev && ev.code === 4003) {
+        this.authRejected = true;
+        this.fatal = 'This PC\'s device token was changed or revoked. Click "Ask staff to set up again" below.';
+        this.emit('auth-rejected', { code: 4003, fatal: this.fatal });
+      }
       this.failPendingCode('Not connected to the server.');
       for (const p of this.pendingOtp.values()) { clearTimeout(p.timer); p.resolve({ ok: false, offline: true, error: 'Not connected to the server.' }); }
       this.pendingOtp.clear();
@@ -111,12 +115,17 @@ class PcClient extends EventEmitter {
     ws.onerror = () => { /* onclose follows */ };
   }
 
+  nextReconnectDelayMs() {
+    if (this.authRejected) return AUTH_REJECTED_BACKOFF_MS;
+    const delay = this.backoff + Math.random() * 1000;
+    this.backoff = Math.min(this.backoff * 2, 30_000);
+    return delay;
+  }
+
   scheduleReconnect() {
     if (this.stopped) return;
     clearTimeout(this.reconnectTimer);
-    const delay = this.backoff + Math.random() * 1000;
-    this.backoff = Math.min(this.backoff * 2, 30_000);
-    this.reconnectTimer = setTimeout(() => this.connect(), delay);
+    this.reconnectTimer = setTimeout(() => this.connect(), this.nextReconnectDelayMs());
   }
 
   send(msg) {
@@ -129,6 +138,7 @@ class PcClient extends EventEmitter {
       case 'state': {
         this.connection = 'online';
         this.fatal = null;
+        this.authRejected = false;
         this.server = msg;
         if (typeof msg.serverTime === 'number') this.clockOffset = msg.serverTime - Date.now();
         if (Array.isArray(msg.warnMinutes)) this.warnMinutes = msg.warnMinutes;
@@ -193,16 +203,9 @@ class PcClient extends EventEmitter {
       case 'elevation_decision':
         this.emit('command', {
           type: 'elevation_decision',
-          id: msg.id,
-          decision: msg.decision,
-          mode: msg.mode,
-          minutes: msg.minutes,
-          keepApp: !!msg.keepApp,
-          filePath: msg.filePath || '',
-          fileSha256: msg.fileSha256 || '',
-          note: msg.note || '',
-          by: msg.by || 'staff',
-          method: msg.method || 'dashboard',
+          id: msg.id, decision: msg.decision, mode: msg.mode, minutes: msg.minutes,
+          keepApp: !!msg.keepApp, filePath: msg.filePath || '', fileSha256: msg.fileSha256 || '',
+          note: msg.note || '', by: msg.by || 'staff', method: msg.method || 'dashboard',
         });
         break;
       case 'message':
@@ -284,7 +287,6 @@ class PcClient extends EventEmitter {
     });
   }
 
-  /** Ask the server to verify a single-use 6-digit staff OTP. */
   verifyOtp(code, purpose = 'any') {
     return new Promise((resolve) => {
       const reqId = crypto.randomBytes(6).toString('hex');
@@ -300,7 +302,6 @@ class PcClient extends EventEmitter {
     });
   }
 
-  /** Create a live verification/elevation request (generates QR + notifies dashboard). */
   requestElevation(payload = {}) {
     return new Promise((resolve) => {
       const reqId = crypto.randomBytes(6).toString('hex');
@@ -322,9 +323,7 @@ class PcClient extends EventEmitter {
   }
 
   // ------------------------------------------------------------ timekeeping
-  remainingMs() {
-    return this.session ? Math.max(0, this.session.endsAtMono - mono()) : 0;
-  }
+  remainingMs() { return this.session ? Math.max(0, this.session.endsAtMono - mono()) : 0; }
 
   tick() {
     if (!this.session) return;
@@ -385,6 +384,7 @@ class PcClient extends EventEmitter {
     return {
       connection: this.connection,
       fatal: this.fatal || null,
+      authRejected: this.authRejected,
       state,
       pc: s ? s.pc : { id: this.cfg.pcId, number: this.cfg.pcNumber, name: this.cfg.pcName },
       tracking: !!(s && s.tracking),
@@ -408,5 +408,3 @@ class PcClient extends EventEmitter {
 function extendInfo(s) {
   return { canExtend: !!s.canExtend, minutes: s.extendMinutes || 0, reason: s.extendReason || '' };
 }
-
-module.exports = { PcClient };

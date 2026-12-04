@@ -1,18 +1,10 @@
 'use strict';
 /**
- * Windows accounts on a library PC (SYSTEM agent, installed PCs only): only the guest account (no password) and
- * the admin account should exist.
- *
- * Every minute: list the local accounts and read the account changes since the last check from the Security log
- * (who did what). Then:
- *   - guest got a password            -> remove it again, report who did it;
- *   - admin password changed by someone -> if the library manages it: set a NEW random password and send it to the
- *     server (encrypted there, shown to admins). Windows never reveals a typed password, so this is how staff always
- *     know the password that works;
- *   - account created / enabled / deleted / added to Administrators -> report who did it.
- * Changes made by SYSTEM (this service, Windows itself) are not reported.
- * A new admin password is only set while the server is reachable, kept in the SYSTEM-only state folder until the
- * server confirms it, and sent again until then – it can't get lost.
+ * Windows accounts on a library PC (SYSTEM agent, installed PCs only):
+ * only the guest account (no password) and the admin account should exist.
+ *   - Automatically steps aside if Microsoft Windows LAPS GPO is active.
+ *   - Recognizes LPC_Elevation as the legitimate disabled-at-rest elevation helper
+ *     (classified 'builtin' when disabled, but still flagged 'other' if unexpectedly left enabled).
  */
 const fs = require('fs');
 const crypto = require('crypto');
@@ -21,9 +13,9 @@ const { execFile } = require('child_process');
 const TYPES = { 4720: 'account_created', 4722: 'account_enabled', 4723: 'password_changed', 4724: 'password_reset', 4725: 'account_disabled', 4726: 'account_deleted', 4732: 'added_to_admins' };
 const ADMINS_SID = 'S-1-5-32-544';
 const SYSTEM_SID = 'S-1-5-18';
-const BUILTIN_RID = /-(500|501|503|504)$/; // Administrator, Guest, DefaultAccount, WDAGUtilityAccount
+const BUILTIN_RID = /-(500|501|503|504)$/;
+const RUNNER_ACCOUNT = 'lpc_elevation';
 
-/** 20 characters, upper + lower + digits + symbols (meets Windows complexity rules), no look-alike characters. */
 function randomPassword() {
   const sets = ['ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnpqrstuvwxyz', '23456789', '!#%+-=?@'];
   const all = sets.join('');
@@ -82,30 +74,31 @@ class AccountWatcher {
     try { return JSON.parse(r.stdout.trim() || '[]'); } catch { return []; }
   }
 
-  /** The admin account the library manages: the configured name, or the PC's only enabled admin account. */
   adminAccount(list) {
     const p = this.policy();
     const guest = String(this.cfg.patronAccount || 'Patron').toLowerCase();
     if (p.adminAccount) return list.find((a) => a.name.toLowerCase() === p.adminAccount.toLowerCase()) || null;
-    const c = list.filter((a) => a.enabled && a.admin && a.name.toLowerCase() !== guest);
+    const c = list.filter((a) => a.enabled && a.admin && a.name.toLowerCase() !== guest && a.name.toLowerCase() !== RUNNER_ACCOUNT);
     return c.length === 1 ? c[0] : null;
   }
 
   role(a, admin) {
+    const nm = String(a.name || '').toLowerCase();
     const guest = String(this.cfg.patronAccount || 'Patron').toLowerCase();
-    if (a.name.toLowerCase() === guest) return 'guest';
-    if (admin && a.name.toLowerCase() === admin.name.toLowerCase()) return 'admin';
+    if (nm === guest) return 'guest';
+    // LPC_Elevation is expected when disabled at rest; flag as 'other' if unexpectedly left enabled!
+    if (nm === RUNNER_ACCOUNT) return a.enabled ? 'other' : 'builtin';
+    if (admin && nm === admin.name.toLowerCase()) return 'admin';
     if (BUILTIN_RID.test(a.sid || '') && !a.enabled) return 'builtin';
     return 'other';
   }
 
-  /** Set a new random admin password (only while the server can receive it) and send it. */
   async rotate(account, reason) {
     if (!this.online()) { this.log.warn('[accounts] not rotating the admin password while offline'); return false; }
     const pw = this.makePassword();
     const r = await this.run(['--set-password', account], pw);
     if (!r.ok) { this.log.warn(`[accounts] could not set the password of ${account}: ${(r.stderr || '').trim()}`); return false; }
-    this.state.pending = { account, password: pw, reason, at: this.now() }; // until the server confirms
+    this.state.pending = { account, password: pw, reason, at: this.now() };
     this.state.managedFor = account;
     this.save();
     this.client.send({ type: 'admin_password', account, password: pw, reason });
@@ -113,7 +106,6 @@ class AccountWatcher {
     return true;
   }
 
-  /** "New password" pressed on the dashboard. */
   async rotateNow(reason = 'requested from the dashboard') {
     const list = await this.listAccounts();
     const admin = list && this.adminAccount(list);
@@ -121,7 +113,6 @@ class AccountWatcher {
     return this.rotate(admin.name, reason);
   }
 
-  /** The server stored the password: forget our copy. */
   acknowledged(account) {
     if (this.state.pending && (!account || this.state.pending.account === account)) { delete this.state.pending; this.save(); }
   }
@@ -141,7 +132,7 @@ class AccountWatcher {
       const out = [];
       for (const e of events) {
         this.state.lastAt = Math.max(this.state.lastAt || 0, Number(e.at));
-        if (e.bySid === SYSTEM_SID) continue;                    // this service or Windows itself
+        if (e.bySid === SYSTEM_SID) continue;
         const type = TYPES[e.id];
         if (!type || (e.id === 4732 && e.groupSid !== ADMINS_SID)) continue;
         const target = String(e.target || '');
@@ -154,7 +145,7 @@ class AccountWatcher {
         }
         out.push({ type, account: target, by: e.by || 'unknown', at: Number(e.at), action });
       }
-      this.state.since = this.now() - 60_000; // overlap; duplicates are skipped by lastAt
+      this.state.since = this.now() - 60_000;
       if (p.manageAdmin && admin && this.state.managedFor !== admin.name && !this.state.pending) await this.rotate(admin.name, 'first managed password');
       if (this.state.pending && this.online()) this.client.send({ type: 'admin_password', account: this.state.pending.account, password: this.state.pending.password, reason: this.state.pending.reason });
       if (p.manageAdmin && !admin && !this.warnedMissing) {
@@ -164,7 +155,7 @@ class AccountWatcher {
       if (!p.manageAdmin) this.warnedMissing = false;
       const accounts = list.map((a) => ({ name: a.name, enabled: !!a.enabled, admin: !!a.admin, role: this.role(a, admin) }));
       const json = JSON.stringify(accounts);
-      const toSend = [...(this.state.unsent || []), ...out];  // reports from while the server was unreachable
+      const toSend = [...(this.state.unsent || []), ...out];
       if (toSend.length || json !== this.lastListJson || this.now() - this.lastReport > 30 * 60_000) {
         if (this.client.send({ type: 'accounts', accounts, events: toSend })) { this.lastListJson = json; this.lastReport = this.now(); delete this.state.unsent; } else if (toSend.length) this.state.unsent = toSend.slice(-100);
       }
@@ -176,5 +167,3 @@ class AccountWatcher {
     }
   }
 }
-
-module.exports = { AccountWatcher, helperRunner, randomPassword, TYPES };
