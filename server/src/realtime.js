@@ -190,6 +190,9 @@ function createRealtime({ server, library, config, auth, isSecure }) {
               send(ws, { type: 'elevation_created', reqId: msg.reqId || null, error: e.message });
             }
             break;
+          case 'elevation_auto':
+            await library.auditAutoElevation(pcId, msg).catch(() => {});
+            break;
           case 'otp_verify':
             try {
               const r = await library.consumeOneTimeCode(pcId, String(msg.code || ''), String(msg.purpose || 'any'));

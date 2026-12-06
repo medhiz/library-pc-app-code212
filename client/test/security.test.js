@@ -11,7 +11,7 @@ const { EventEmitter } = require('events');
 const { Agent } = require('../src/service/agent');
 const { Cleaner } = require('../src/cleanup');
 const { AccountWatcher } = require('../src/accounts');
-const { createBootstrap, SYS_POLICIES } = require('../src/service/bootstrap');
+const { createBootstrap, SYS_POLICIES, CLASSIC_CTX_CLSID } = require('../src/service/bootstrap');
 const { PcClient, AUTH_REJECTED_BACKOFF_MS } = require('../src/core');
 const { hashPassword, totpAt, verifyTotp } = require('../src/maintenance');
 
@@ -279,5 +279,55 @@ test('Cleaner.wipeFiles refuses to follow NTFS junctions / symlinks escaping the
     assert.equal(fs.existsSync(precious), true);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('Package 11: Windows 11 classic right-click menu in Patron hive, Trusted Publishers signature verification, and user-writable path guard', async () => {
+  const regCalls = [];
+  const boot = createBootstrap({ run: async (f, a) => { regCalls.push([f, ...a]); return { ok: true, stdout: '', stderr: '' }; }, log: quiet });
+  await boot.applyPatronPolicies('S-1-5-21-1-2-3-1001', {});
+  assert.ok(regCalls.some((c) => c[1] === 'add' && c[2] === `HKU\\S-1-5-21-1-2-3-1001\\Software\\${CLASSIC_CTX_CLSID}` && c[7] === ''),
+    'sets classic Windows 11 context menu CLSID in Patron hive only');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lpc-pub-'));
+  try {
+    const { agent, client } = makeAgent({ cfg: { devMode: true } });
+    // Unhashed dev app inside \Users\ must NOT auto-launch
+    const unsafeDir = path.join(dir, 'Users', 'Patron');
+    fs.mkdirSync(unsafeDir, { recursive: true });
+    const fakeXampp = path.join(unsafeDir, 'xampp-control.exe');
+    fs.writeFileSync(fakeXampp, 'evil');
+    client.server = {
+      approvedDevApps: [{ name: 'Unhashed User Path', path: fakeXampp, sha256: '' }],
+      approvedPublishers: [{ name: 'Microsoft', cn: 'Microsoft Corporation' }],
+    };
+    assert.equal(agent.matchApprovedDevApp(fakeXampp, 'a'.repeat(64)), null, 'rejects unhashed user-writable dev app path');
+
+    // Trusted Publishers: exact CN match + signed && trusted required
+    const installer = path.join(dir, 'VSCodeSetup.exe');
+    fs.writeFileSync(installer, 'signed-installer');
+    const sha = crypto.createHash('sha256').update('signed-installer').digest('hex');
+
+    // Spoofed CN / untrusted signature must fall through to server approval (not auto-launch)
+    agent.inspectFile = async () => ({ ok: true, name: 'VSCodeSetup.exe', size: 16, sha256: sha, signed: true, trusted: false, publisher: 'CN=Microsoft Corporation' });
+    let serverRequested = false;
+    client.requestElevation = async () => { serverRequested = true; return { ok: true, id: 'req1', qrSvg: '<svg/>' }; };
+    const rUntrusted = await agent.requestElevation({ kind: 'install', filePath: installer });
+    assert.equal(rUntrusted.preApproved, undefined);
+    assert.equal(serverRequested, true, 'untrusted signature must require staff approval');
+
+    // Spoofed substring CN must be rejected even if trusted
+    agent.inspectFile = async () => ({ ok: true, name: 'Fake.exe', size: 16, sha256: sha, signed: true, trusted: true, publisher: 'CN=Not Microsoft Corporation' });
+    assert.equal(agent.matchApprovedPublisher(await agent.inspectFile(installer)), null);
+
+    // Valid Windows-trusted signature matching CN auto-launches and emits audit
+    agent.inspectFile = async () => ({ ok: true, name: 'VSCodeSetup.exe', size: 16, sha256: sha, signed: true, trusted: true, publisher: 'CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond' });
+    const rTrusted = await agent.requestElevation({ kind: 'install', filePath: installer });
+    assert.equal(rTrusted.ok, true);
+    assert.equal(rTrusted.preApproved, true);
+    assert.equal(rTrusted.publisher, 'Microsoft');
+    assert.ok(client.sent.some((m) => m.type === 'elevation_auto' && m.fileName === 'VSCodeSetup.exe'));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

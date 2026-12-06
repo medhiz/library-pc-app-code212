@@ -420,10 +420,94 @@ module.exports = function installVerify(Library, AppError) {
         return out;
       });
     },
+
+    // ------------------------------------------------------------ Trusted Installer Publishers (Case B: signed official .exe/.msi)
+    approvedPublishers() {
+      try {
+        const list = JSON.parse(this.raw.approved_publishers || '[]');
+        return Array.isArray(list) ? list : [];
+      } catch { return []; }
+    },
+
+    setApprovedPublishers(list, actor) {
+      return this.locked(async () => {
+        const out = [];
+        const seen = new Set();
+        for (const item of (Array.isArray(list) ? list : []).slice(0, 100)) {
+          if (!item || typeof item !== 'object') continue;
+          const name = clean(item.name, 60);
+          const cn = clean(item.cn, 120);
+          if (!name || !cn) continue;
+          const key = cn.toLowerCase();
+          if (seen.has(key)) continue;
+          seen.add(key);
+          out.push({ name, cn });
+        }
+        const json = JSON.stringify(out);
+        await this.db.run(
+          'INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value',
+          ['approved_publishers', json]
+        );
+        this.raw.approved_publishers = json;
+        await this.audit(actor, 'trusted_publishers.update', `${out.length} trusted publisher(s)`);
+        for (const pc of await this.listPcs()) this.fire('pc', pc.id);
+        this.fire('changed');
+        return out;
+      });
+    },
+
+    auditAutoElevation(pcId, { fileName = '', publisher = '', fileSha256 = '' } = {}) {
+      return this.locked(async () => {
+        const pc = await this.db.get('SELECT name FROM pcs WHERE id = ?', [pcId]);
+        await this.audit('auto:trusted_publisher', 'elevation.auto_publisher',
+          `${pc ? pc.name : pcId}: ${clean(fileName, 120)} (${clean(publisher, 120)} · ${clean(fileSha256, 16)})`);
+      });
+    },
   });
 };
+
+// Standard university computer-lab dev tools (protected admin-owned install paths)
+const PRESET_DEV_APPS = [
+  { name: 'XAMPP Control Panel', path: 'C:\\xampp\\xampp-control.exe', sha256: '' },
+  { name: 'VMware Workstation', path: 'C:\\Program Files (x86)\\VMware\\VMware Workstation\\vmware.exe', sha256: '' },
+  { name: 'VMware Workstation (x64)', path: 'C:\\Program Files\\VMware\\VMware Workstation\\vmware.exe', sha256: '' },
+  { name: 'VMware Player', path: 'C:\\Program Files (x86)\\VMware\\VMware Player\\vmplayer.exe', sha256: '' },
+  { name: 'Oracle VM VirtualBox', path: 'C:\\Program Files\\Oracle\\VirtualBox\\VirtualBox.exe', sha256: '' },
+  { name: 'Wireshark', path: 'C:\\Program Files\\Wireshark\\Wireshark.exe', sha256: '' },
+  { name: 'Docker Desktop', path: 'C:\\Program Files\\Docker\\Docker\\Docker Desktop.exe', sha256: '' },
+  { name: 'Cisco Packet Tracer', path: 'C:\\Program Files\\Cisco Packet Tracer 8.2.2\\bin\\PacketTracer.exe', sha256: '' },
+  { name: 'Arduino IDE', path: 'C:\\Program Files\\Arduino IDE\\Arduino IDE.exe', sha256: '' },
+  { name: 'MySQL Workbench', path: 'C:\\Program Files\\MySQL\\MySQL Workbench 8.0 CE\\MySQLWorkbench.exe', sha256: '' },
+  { name: 'pgAdmin 4', path: 'C:\\Program Files\\pgAdmin 4\\runtime\\pgAdmin4.exe', sha256: '' },
+  { name: 'Git Bash', path: 'C:\\Program Files\\Git\\git-bash.exe', sha256: '' },
+  { name: 'Visual Studio Code', path: 'C:\\Program Files\\Microsoft VS Code\\Code.exe', sha256: '' },
+  { name: 'WinSCP', path: 'C:\\Program Files (x86)\\WinSCP\\WinSCP.exe', sha256: '' },
+  { name: 'PuTTY', path: 'C:\\Program Files\\PuTTY\\putty.exe', sha256: '' },
+];
+
+// Official Windows-signed software publishers for student-downloaded installers (matched only when WinVerifyTrust passes)
+const PRESET_TRUSTED_PUBLISHERS = [
+  { name: 'Microsoft (VS Code, .NET, SQL tools)', cn: 'Microsoft Corporation' },
+  { name: 'Oracle America (VirtualBox, Java, MySQL)', cn: 'Oracle America, Inc.' },
+  { name: 'Oracle Corporation', cn: 'Oracle Corporation' },
+  { name: 'VMware (Workstation, Player)', cn: 'VMware, Inc.' },
+  { name: 'Wireshark Foundation (Wireshark, Npcap)', cn: 'Wireshark Foundation' },
+  { name: 'Docker Inc (Docker Desktop)', cn: 'Docker Inc' },
+  { name: 'Python Software Foundation', cn: 'Python Software Foundation' },
+  { name: 'OpenJS Foundation (Node.js)', cn: 'OpenJS Foundation' },
+  { name: 'Git for Windows', cn: 'Git Development Community' },
+  { name: 'Arduino SA (Arduino IDE & drivers)', cn: 'ARDUINO SA' },
+  { name: 'EnterpriseDB (PostgreSQL, pgAdmin)', cn: 'EnterpriseDB Corporation' },
+  { name: 'Cisco Systems (Packet Tracer)', cn: 'Cisco Systems, Inc.' },
+  { name: 'JetBrains (IntelliJ, PyCharm, CLion)', cn: 'JetBrains s.r.o.' },
+  { name: '7-Zip (Igor Pavlov)', cn: 'Igor Pavlov' },
+  { name: 'PuTTY (Simon Tatham)', cn: 'Simon Tatham' },
+  { name: 'VideoLAN (VLC)', cn: 'VideoLAN' },
+];
 
 module.exports.totpAt = totpAt;
 module.exports.verifyTotp = verifyTotp;
 module.exports.toBase32 = toBase32;
 module.exports.buildOtpauthUri = buildOtpauthUri;
+module.exports.PRESET_DEV_APPS = PRESET_DEV_APPS;
+module.exports.PRESET_TRUSTED_PUBLISHERS = PRESET_TRUSTED_PUBLISHERS;

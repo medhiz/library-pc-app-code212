@@ -12,6 +12,7 @@ const { createAuth } = require('./auth');
 const { createRealtime } = require('./realtime');
 const { createPush } = require('./push');
 const webauthn = require('./webauthn');
+const { PRESET_DEV_APPS, PRESET_TRUSTED_PUBLISHERS } = require('./library-verify');
 
 const STATUS = {
   bad_request: 400, bad_code: 400, qr_expired: 400, forbidden: 403, not_found: 404, conflict: 409, pc_busy: 409, wrong_pc: 409,
@@ -380,7 +381,7 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
     ['*', /^\/(uninstall-code|pcs\/[^/]+\/uninstall)$/, 'superadmin'],
     ['*', /^\/access-codes/, 'superadmin'],
     ['*', /^\/lock-background/, 'settings'],
-    ['PUT', /^\/dev-apps$/, 'settings'],
+    ['PUT', /^\/(dev-apps|trusted-publishers)$/, 'settings'],
     ['*', /^\/passkeys(\/|$)/, null],
     ['*', /^\/otp$/, 'elevation'],
     ['POST', /^\/elevations\/[^/]+\/(decide|passkey\/options)$/, 'elevation'],
@@ -502,6 +503,9 @@ async function createApp(config, { databaseUrl = config.databaseUrl, now } = {})
 
   admin.get('/dev-apps', (req, res) => res.json(library.approvedDevApps()));
   admin.put('/dev-apps', h(async (req, res) => res.json(await library.setApprovedDevApps(req.body && req.body.apps, actor(req)))));
+  admin.get('/dev-apps/presets', (req, res) => res.json({ devApps: PRESET_DEV_APPS, publishers: PRESET_TRUSTED_PUBLISHERS }));
+  admin.get('/trusted-publishers', (req, res) => res.json(library.approvedPublishers()));
+  admin.put('/trusted-publishers', h(async (req, res) => res.json(await library.setApprovedPublishers(req.body && req.body.publishers, actor(req)))));
 
   // ------------------------------------------------------------ Staff, Reports, Exams, Settings, PCs
   admin.get('/staff', h(async (req, res) => res.json({ fixed: config.adminEmails, staff: await library.staffList() })));
