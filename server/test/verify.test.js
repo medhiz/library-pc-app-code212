@@ -144,6 +144,18 @@ test('V1 Verification Engine: WebAuthn Passkeys, Per-PC TOTP, One-Time Codes, El
   assert.equal(devSave.body[0].name, 'XAMPP Control');
   assert.equal((await srv.library.clientState('PC-001')).approvedDevApps.length, 1);
 
+  // 2b. University lab presets & Trusted Installer Publishers
+  const presets = await srv.api(superCookie, 'GET', '/api/admin/dev-apps/presets');
+  assert.equal(presets.status, 200);
+  assert.ok(presets.body.devApps.length >= 10 && presets.body.publishers.length >= 10);
+
+  const pubSave = await srv.api(superCookie, 'PUT', '/api/admin/trusted-publishers', {
+    publishers: [{ name: 'Microsoft', cn: 'Microsoft Corporation' }, { name: 'Dup', cn: 'microsoft corporation' }],
+  });
+  assert.equal(pubSave.status, 200);
+  assert.equal(pubSave.body.length, 1);
+  assert.equal((await srv.library.clientState('PC-001')).approvedPublishers.length, 1);
+
   // 3. Connect PC WebSocket and Admin WebSocket
   const pcWs = new WebSocket(`ws://127.0.0.1:${srv.port}/ws/pc`, { headers: { Authorization: `Bearer ${pcToken}` } });
   await new Promise((r) => pcWs.once('open', r));

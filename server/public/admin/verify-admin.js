@@ -11,6 +11,8 @@
   const dt = (t) => (t ? new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–');
 
   let devApps = [];
+  let trustedPubs = [];
+  let cachedPresets = null;
   let currentPopup = null;
   let masterTotpHideTimer = null;
 
@@ -259,12 +261,23 @@
     });
   }
 
-  // ------------------------------------------------------------ Pre-Approved Dev Apps (Settings tab)
+  // ------------------------------------------------------------ Pre-Approved Dev Apps & Trusted Publishers (Settings tab)
   async function loadDevApps() {
     const tbody = $('#devAppsTable tbody');
-    if (!tbody) return;
-    try { devApps = await L().api('GET', '/api/admin/dev-apps'); } catch { return; }
-    renderDevApps();
+    if (tbody) {
+      try { devApps = await L().api('GET', '/api/admin/dev-apps'); } catch { /* keep */ }
+      renderDevApps();
+    }
+    const pubBody = $('#pubTable tbody');
+    if (pubBody) {
+      try { trustedPubs = await L().api('GET', '/api/admin/trusted-publishers'); } catch { /* keep */ }
+      renderPubs();
+    }
+  }
+
+  async function fetchPresets() {
+    if (!cachedPresets) cachedPresets = await L().api('GET', '/api/admin/dev-apps/presets');
+    return cachedPresets;
   }
 
   function renderDevApps() {
@@ -276,7 +289,18 @@
       <td><code>${esc(a.path)}</code></td>
       <td class="muted small">${a.sha256 ? esc(a.sha256.slice(0, 16)) + '…' : 'any'}</td>
       <td><button type="button" class="btn danger small" data-da-del="${idx}">Remove</button></td>
-    </tr>`).join('') || '<tr><td colspan="4" class="muted">No pre-approved dev tools yet. Add XAMPP or VMware below.</td></tr>';
+    </tr>`).join('') || '<tr><td colspan="4" class="muted">No pre-approved dev tools yet. Add one below or click Load Lab Dev Tool Presets.</td></tr>';
+  }
+
+  function renderPubs() {
+    const tbody = $('#pubTable tbody');
+    if (!tbody) return;
+    const esc = L().esc;
+    tbody.innerHTML = trustedPubs.map((p, idx) => `<tr>
+      <td><b>${esc(p.name)}</b></td>
+      <td><code>${esc(p.cn)}</code></td>
+      <td><button type="button" class="btn danger small" data-pub-del="${idx}">Remove</button></td>
+    </tr>`).join('') || '<tr><td colspan="3" class="muted">No trusted publishers yet. Click Load Lab Publisher Presets to allow official lab installers.</td></tr>';
   }
 
   if ($('#devAppAddForm')) {
@@ -293,6 +317,17 @@
       }, 'Pre-approved app added');
     };
   }
+  if ($('#devAppPresetsBtn')) {
+    $('#devAppPresetsBtn').onclick = () => {
+      L().act(async () => {
+        const p = await fetchPresets();
+        const existing = new Set(devApps.map((a) => String(a.path || '').toLowerCase()));
+        const merged = [...devApps, ...(p.devApps || []).filter((a) => !existing.has(a.path.toLowerCase()))];
+        devApps = await L().api('PUT', '/api/admin/dev-apps', { apps: merged });
+        renderDevApps();
+      }, 'University lab dev tool presets loaded');
+    };
+  }
   if ($('#devAppsTable')) {
     $('#devAppsTable').addEventListener('click', (e) => {
       const b = e.target.closest('[data-da-del]');
@@ -302,6 +337,42 @@
         const next = devApps.filter((_a, i) => i !== idx);
         devApps = await L().api('PUT', '/api/admin/dev-apps', { apps: next });
         renderDevApps();
+      }, 'Removed');
+    });
+  }
+  if ($('#pubAddForm')) {
+    $('#pubAddForm').onsubmit = (e) => {
+      e.preventDefault();
+      const name = $('#pubName').value.trim();
+      const cn = $('#pubCn').value.trim();
+      if (!name || !cn) return;
+      L().act(async () => {
+        trustedPubs = await L().api('PUT', '/api/admin/trusted-publishers', { publishers: [...trustedPubs, { name, cn }] });
+        $('#pubName').value = ''; $('#pubCn').value = '';
+        renderPubs();
+      }, 'Trusted publisher added');
+    };
+  }
+  if ($('#pubPresetsBtn')) {
+    $('#pubPresetsBtn').onclick = () => {
+      L().act(async () => {
+        const p = await fetchPresets();
+        const existing = new Set(trustedPubs.map((x) => String(x.cn || '').toLowerCase()));
+        const merged = [...trustedPubs, ...(p.publishers || []).filter((x) => !existing.has(x.cn.toLowerCase()))];
+        trustedPubs = await L().api('PUT', '/api/admin/trusted-publishers', { publishers: merged });
+        renderPubs();
+      }, 'University lab publisher presets loaded');
+    };
+  }
+  if ($('#pubTable')) {
+    $('#pubTable').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-pub-del]');
+      if (!b) return;
+      const idx = Number(b.dataset.pubDel);
+      L().act(async () => {
+        const next = trustedPubs.filter((_p, i) => i !== idx);
+        trustedPubs = await L().api('PUT', '/api/admin/trusted-publishers', { publishers: next });
+        renderPubs();
       }, 'Removed');
     });
   }

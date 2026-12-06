@@ -384,6 +384,7 @@ class Library extends EventEmitter {
       totpSecret: await this.ensurePcTotp(id),
       masterTotpSecret: this.masterTotpHex(),
       approvedDevApps: this.approvedDevApps(),
+      approvedPublishers: this.approvedPublishers(),
       uninstallCode: this.uninstallCode(),
       guestCode: this.guestCode(),
       adminCode: this.adminCode(),

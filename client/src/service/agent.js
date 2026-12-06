@@ -252,7 +252,7 @@ class Agent extends EventEmitter {
       case 'file_info':
         return this.inspectFile(msg.filePath);
       case 'list_dev_apps':
-        return { ok: true, apps: this.approvedDevApps() };
+        return { ok: true, apps: this.installedDevApps() };
       case 'launch_dev_app':
         return this.launchDevApp(msg.filePath);
       case 'request_elevation':
@@ -425,6 +425,36 @@ class Agent extends EventEmitter {
     return (this.client.server && Array.isArray(this.client.server.approvedDevApps)) ? this.client.server.approvedDevApps : [];
   }
 
+  installedDevApps() {
+    const list = this.approvedDevApps();
+    if (this.cfg.devMode || process.platform !== 'win32') return list;
+    return list.filter((a) => a && a.path && fs.existsSync(a.path));
+  }
+
+  approvedPublishers() {
+    return (this.client.server && Array.isArray(this.client.server.approvedPublishers)) ? this.client.server.approvedPublishers : [];
+  }
+
+  isUserWritablePath(resolvedLowerPath) {
+    return /\\(users|temp|tmp|public|appdata)\\/i.test(resolvedLowerPath);
+  }
+
+  extractCertCn(subject) {
+    const s = String(subject || '');
+    const m = s.match(/(?:^|,\s*)CN\s*=\s*(?:"([^"]+)"|([^,]+))/i);
+    return m ? (m[1] || m[2] || '').trim() : '';
+  }
+
+  matchApprovedPublisher(info) {
+    if (!info || info.signed !== true || info.trusted !== true || !info.publisher) return null;
+    const cn = this.extractCertCn(info.publisher).toLowerCase();
+    if (!cn) return null;
+    for (const p of this.approvedPublishers()) {
+      if (p && p.cn && String(p.cn).trim().toLowerCase() === cn) return p;
+    }
+    return null;
+  }
+
   async inspectFile(filePath) {
     const fp = String(filePath || '').trim();
     if (!fp) return { ok: false, error: 'Choose a file first.' };
@@ -447,6 +477,7 @@ class Agent extends EventEmitter {
     for (const app of this.approvedDevApps()) {
       if (!app || !app.path) continue;
       if (path.resolve(String(app.path)).toLowerCase() !== want) continue;
+      if (!app.sha256 && this.isUserWritablePath(want)) continue;
       if (app.sha256 && sha256 && app.sha256.toLowerCase() !== String(sha256).toLowerCase()) continue;
       if (app.sha256 && !sha256) continue;
       return app;
@@ -481,6 +512,16 @@ class Agent extends EventEmitter {
       if (pre) {
         const launched = await this.launchDevApp(filePath);
         return { ...launched, preApproved: true, appName: pre.name };
+      }
+      const pub = this.matchApprovedPublisher(info);
+      if (pub) {
+        this.log.info(`[elevation] auto-approved via trusted publisher "${pub.name}": ${info.name}`);
+        const launched = await this.executeApprovedFile({ filePath, fileSha256: info.sha256, keepApp: false, by: `trusted_publisher:${pub.name}` });
+        if (!launched.ok) return launched;
+        if (this.client && this.client.send) {
+          this.client.send({ type: 'elevation_auto', fileName: info.name, publisher: pub.cn, fileSha256: info.sha256 });
+        }
+        return { ...launched, preApproved: true, appName: `${info.name} (${pub.name})`, publisher: pub.name };
       }
     }
     if (!this.client.requestElevation) return { ok: false, error: 'Server elevation not available.' };

@@ -19,6 +19,7 @@ const POLICY_KEY = 'HKLM\\SOFTWARE\\Policies\\LibraryPC';
 const MSI_KEY = 'HKLM\\SOFTWARE\\LibraryPC';
 const WINLOGON = 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon';
 const SYS_POLICIES = 'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System';
+const CLASSIC_CTX_CLSID = 'Classes\\CLSID\\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\\InprocServer32';
 
 const PATRON_POLICIES = [
   ['Microsoft\\Windows\\CurrentVersion\\Policies\\System', 'DisableTaskMgr', 1],
@@ -269,15 +270,15 @@ function createBootstrap({ run = defaultRun, post = postJson, log = console, dat
     for (let i = 0; i < list.length; i++) {
       await run('reg.exe', ['add', listKey, '/v', String(i + 1), '/t', 'REG_SZ', '/d', list[i], '/f']);
     }
+    // Enable classic Windows Explorer context menu for Patron so "Install / Run with Staff Approval (code212)"
+    // appears directly on right-click in Windows 11 (without clicking "Show more options"). Leaves LabAdmin untouched.
+    await run('reg.exe', ['add', `${root}\\${CLASSIC_CTX_CLSID}`, '/ve', '/t', 'REG_SZ', '/d', '', '/f']);
     return true;
   }
 
   /**
    * Register Windows Explorer right-click menu on .exe and .msi files to open our Verification Window.
-   * Note on Windows 11: Windows 11's primary XAML context menu requires a code-signed MSIX/Sparse Package
-   * implementing IExplorerCommand. Without a code-signing certificate, this classic HKLM\SOFTWARE\Classes
-   * entry appears under "Show more options" (or Shift+Right-Click), alongside the 1-click "Rights" button
-   * on the floating session timer.
+   * Combined with CLASSIC_CTX_CLSID in Patron's hive above, this appears directly on right-click in Windows 10 & 11.
    */
   async function registerContextMenu(uiExe) {
     if ((process.platform !== 'win32' && run === defaultRun) || !uiExe) return false;
@@ -345,4 +346,4 @@ const patronPolicies = ({ taskManager = false, securityLevel = 'high' } = {}) =>
 };
 const disallowRun = ({ taskManager = false, securityLevel = 'high' } = {}) => (securityLevel === 'low' ? [] : DISALLOW_RUN.filter((x) => !(taskManager && x === 'taskmgr.exe')));
 
-module.exports = { createBootstrap, parseReg, postJson, PATRON_POLICIES, DISALLOW_RUN, patronPolicies, disallowRun, POLICY_KEY, MSI_KEY, SYS_POLICIES };
+module.exports = { createBootstrap, parseReg, postJson, PATRON_POLICIES, DISALLOW_RUN, patronPolicies, disallowRun, POLICY_KEY, MSI_KEY, SYS_POLICIES, CLASSIC_CTX_CLSID };

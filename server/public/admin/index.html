@@ -422,7 +422,29 @@
             <label>Full Windows Path<input id="daPath" maxlength="300" placeholder="C:\xampp\xampp-control.exe" required></label>
             <label>SHA-256 (optional)<input id="daSha" maxlength="64" placeholder="64-hex hash (optional)"></label>
           </div>
-          <button class="btn secondary small" type="submit">+ Add Pre-Approved App</button>
+          <div class="actions">
+            <button class="btn secondary small" type="submit">+ Add Pre-Approved App</button>
+            <button class="btn secondary small" type="button" id="devAppPresetsBtn">⚡ Load Lab Dev Tool Presets</button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Trusted Installer Publishers (Auto-Approve Official Signed Installers) -->
+      <div class="panel form" id="trustedPubsPanel">
+        <h2>Trusted Installer Publishers (Auto-Approve Signed .exe / .msi)</h2>
+        <p class="muted">Official software publishers whose <b>Windows-verified (WinVerifyTrust)</b> signed installers students may run/install via right-click or <b>Rights</b> with zero wait (auto-elevated and audited). Unsigned or untrusted files still require staff approval.</p>
+        <div class="tablewrap" style="margin-bottom:12px">
+          <table id="pubTable"><thead><tr><th>Label</th><th>Certificate CN</th><th></th></tr></thead><tbody></tbody></table>
+        </div>
+        <form id="pubAddForm">
+          <div class="row">
+            <label>Label<input id="pubName" maxlength="60" placeholder="e.g. Microsoft (VS Code, .NET)" required></label>
+            <label>Exact Certificate CN<input id="pubCn" maxlength="120" placeholder="e.g. Microsoft Corporation" required></label>
+          </div>
+          <div class="actions">
+            <button class="btn secondary small" type="submit">+ Add Trusted Publisher</button>
+            <button class="btn secondary small" type="button" id="pubPresetsBtn">⚡ Load Lab Publisher Presets</button>
+          </div>
         </form>
       </div>
     </section>
